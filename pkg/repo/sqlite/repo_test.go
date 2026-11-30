@@ -40,7 +40,22 @@ func TestConformance(t *testing.T) {
 		repo, _ := openTemp(t)
 
 		return repo
-	})
+	}, setStatus)
+}
+
+// setStatus sets the status of a task in a SQLite Repo; no Repo method changes status yet.
+func setStatus(t *testing.T, s repotest.Store, id core.ID, status core.Status) {
+	t.Helper()
+
+	r, ok := s.(*Repo)
+	require.True(t, ok, "store is a *Repo")
+
+	res, err := r.db.ExecContext(context.Background(), `UPDATE tasks SET status = ? WHERE id = ?`, string(status), string(id))
+	require.NoError(t, err)
+
+	n, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n, "task %s exists", id)
 }
 
 func TestPath(t *testing.T) {
@@ -210,7 +225,7 @@ func TestConnectionSettings(t *testing.T) {
 		{pragma: "foreign_keys", want: "1"},
 		{pragma: "busy_timeout", want: "5000"},
 		{pragma: "synchronous", want: "1"}, // NORMAL
-		{pragma: "user_version", want: "1"},
+		{pragma: "user_version", want: "2"},
 	}
 
 	for _, tt := range tests {
@@ -239,6 +254,39 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, list)
 	assert.Equal(t, list[len(list)-1].version, version)
+}
+
+func TestMigrateUpgradesV1(t *testing.T) {
+	repo, cfg := openTemp(t)
+	ctx := context.Background()
+
+	task, err := repo.CreateTask(ctx, &core.NewTask{Title: "Keep me"})
+	require.NoError(t, err)
+
+	// Turn the database back into a v1 one, as written by an atta without dependencies.
+	_, err = repo.db.ExecContext(ctx, `DROP TABLE deps; PRAGMA user_version = 1`)
+	require.NoError(t, err)
+	require.NoError(t, repo.Close())
+
+	upgraded, err := Open(ctx, cfg, core.DefaultQueue)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { assert.NoError(t, upgraded.Close()) })
+
+	var version int
+	require.NoError(t, upgraded.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version))
+	assert.Equal(t, 2, version)
+
+	got, err := upgraded.GetTask(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, task, got, "an upgrade keeps data")
+
+	other, err := upgraded.CreateTask(ctx, &core.NewTask{Title: "Blocker", Blocks: []core.ID{task.ID}})
+	require.NoError(t, err)
+
+	deps, err := upgraded.ListDependencies(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []core.Dependency{{Blocker: other.ID, Blocked: task.ID}}, deps)
 }
 
 func TestMigrateRejectsNewerSchema(t *testing.T) {

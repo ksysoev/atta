@@ -2,10 +2,16 @@
 // so all backends behave the same. It holds its own copy of the contract that pkg/core expects
 // from storage.
 //
-// A backend's test calls Run with a constructor that returns an empty store:
+// A backend's test calls Run with a constructor that returns an empty store and a function that
+// sets a task's status directly in that store, since no Store method changes status yet:
 //
 //	func TestConformance(t *testing.T) {
-//		repotest.Run(t, func(t *testing.T) repotest.Store { return memory.New() })
+//		repotest.Run(t,
+//			func(t *testing.T) repotest.Store { return memory.New() },
+//			func(t *testing.T, s repotest.Store, id core.ID, status core.Status) {
+//				// update the task's status in the backend's storage
+//			},
+//		)
 //	}
 package repotest
 
@@ -31,8 +37,9 @@ const (
 
 // Store is the task storage contract pkg/core depends on.
 type Store interface {
-	// CreateTask stores a new open task and its created event atomically, assigning the next ID.
-	// It returns a core.ErrNotFound error, and stores nothing, if the parent does not exist.
+	// CreateTask stores a new open task and its created event atomically, assigning the next ID,
+	// and records that it blocks each task in t.Blocks. It returns a core.ErrNotFound error, and
+	// stores nothing, if the parent or a blocked task does not exist.
 	CreateTask(ctx context.Context, t *core.NewTask) (core.Task, error)
 	// GetTask returns the task with the given ID, or a core.ErrNotFound error.
 	GetTask(ctx context.Context, id core.ID) (core.Task, error)
@@ -44,12 +51,32 @@ type Store interface {
 	Children(ctx context.Context, id core.ID) ([]core.Task, error)
 	// TaskEvents returns a task's events by sequence number, or a core.ErrNotFound error.
 	TaskEvents(ctx context.Context, id core.ID) ([]core.Event, error)
+	// AddDependency records that blocker blocks blocked, with a dependency_added event on blocked,
+	// atomically. It returns a core.ErrNotFound error for a missing task and a core.ErrConflict
+	// error for a cycle, storing nothing; an existing dependency is left as it is.
+	AddDependency(ctx context.Context, blocker, blocked core.ID) error
+	// ListDependencies returns every dependency ordered by blocked, then blocker, creation order.
+	ListDependencies(ctx context.Context) ([]core.Dependency, error)
+	// ReadyTasks returns the open tasks whose blockers and children are all done and that match f,
+	// by priority, then creation time, then creation order.
+	ReadyTasks(ctx context.Context, f core.ReadyFilter) ([]core.Task, error)
 }
 
-// Run runs the conformance suite against stores built by newStore. Each subtest gets a new,
-// empty store.
-func Run(t *testing.T, newStore func(t *testing.T) Store) {
+// SetStatus sets the stored status of the task with the given ID in s, failing the test on error.
+// Backends implement it directly on their storage, since no Store method changes status yet.
+type SetStatus func(t *testing.T, s Store, id core.ID, status core.Status)
+
+// Run runs the conformance suite against stores built by newStore, using setStatus to change
+// task statuses. Each subtest gets a new, empty store.
+func Run(t *testing.T, newStore func(t *testing.T) Store, setStatus SetStatus) {
 	t.Helper()
+
+	withStatus := func(fn func(t *testing.T, s Store, setStatus SetStatus)) func(t *testing.T, s Store) {
+		return func(t *testing.T, s Store) {
+			t.Helper()
+			fn(t, s, setStatus)
+		}
+	}
 
 	tests := []struct {
 		run  func(t *testing.T, s Store)
@@ -63,6 +90,17 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		{name: "ancestors root first", run: testAncestors},
 		{name: "children in creation order", run: testChildren},
 		{name: "created event", run: testCreatedEvent},
+		{name: "add dependency with missing task stores nothing", run: testAddDependencyMissing},
+		{name: "add dependency that makes a cycle stores nothing", run: testAddDependencyCycle},
+		{name: "add dependency records an event once", run: testAddDependencyEvent},
+		{name: "create with blocks stores dependencies", run: testCreateWithBlocks},
+		{name: "create with missing blocked task stores nothing", run: testCreateWithMissingBlocked},
+		{name: "list dependencies in creation order", run: testListDependencies},
+		{name: "ready respects dependencies", run: withStatus(testReadyDependencies)},
+		{name: "ready respects children", run: withStatus(testReadyChildren)},
+		{name: "ready only lists open tasks", run: withStatus(testReadyStatuses)},
+		{name: "ready filters by label", run: testReadyLabel},
+		{name: "ready orders by priority then age", run: testReadyOrder},
 	}
 
 	for _, tt := range tests {

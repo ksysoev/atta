@@ -20,6 +20,7 @@ type Repo struct {
 	tasks  map[core.ID]core.Task
 	order  []core.ID
 	events []core.Event
+	deps   []core.Dependency
 	nextID int
 	mu     sync.RWMutex
 }
@@ -35,8 +36,14 @@ type createdPayload struct {
 	ParentID core.ID `json:"parent_id,omitempty"`
 }
 
-// CreateTask stores a new open task and its created event, assigning the next ID.
-// It returns a core.ErrNotFound error, and stores nothing, if the parent does not exist.
+// dependencyPayload is the JSON payload of a dependency_added event.
+type dependencyPayload struct {
+	Blocker core.ID `json:"blocker"`
+}
+
+// CreateTask stores a new open task and its created event, assigning the next ID, and records
+// that it blocks each task in nt.Blocks, with a dependency_added event on each. It returns a
+// core.ErrNotFound error, and stores nothing, if the parent or a blocked task does not exist.
 func (r *Repo) CreateTask(_ context.Context, nt *core.NewTask) (core.Task, error) {
 	payload, err := json.Marshal(createdPayload{Title: nt.Title, ParentID: nt.ParentID})
 	if err != nil {
@@ -49,6 +56,12 @@ func (r *Repo) CreateTask(_ context.Context, nt *core.NewTask) (core.Task, error
 	if nt.ParentID != "" {
 		if _, ok := r.tasks[nt.ParentID]; !ok {
 			return core.Task{}, core.NewTaskNotFoundError(nt.ParentID)
+		}
+	}
+
+	for _, blocked := range nt.Blocks {
+		if _, ok := r.tasks[blocked]; !ok {
+			return core.Task{}, core.NewTaskNotFoundError(blocked)
 		}
 	}
 
@@ -85,6 +98,12 @@ func (r *Repo) CreateTask(_ context.Context, nt *core.NewTask) (core.Task, error
 		Payload: string(payload),
 		At:      now,
 	})
+
+	for _, blocked := range nt.Blocks {
+		if err := r.addDependency(task.ID, blocked, nt.Actor, now); err != nil {
+			return core.Task{}, err
+		}
+	}
 
 	return copyTask(&task), nil
 }
@@ -184,6 +203,155 @@ func (r *Repo) TaskEvents(_ context.Context, id core.ID) ([]core.Event, error) {
 	}
 
 	return events, nil
+}
+
+// AddDependency records that blocker blocks blocked, with a dependency_added event on blocked.
+// It returns a core.ErrNotFound error if either task does not exist and a core.ErrConflict error
+// if blocked already blocks blocker, directly or transitively, or is blocker; in both cases
+// nothing is stored. An existing dependency is left as it is.
+func (r *Repo) AddDependency(ctx context.Context, blocker, blocked core.ID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for _, id := range []core.ID{blocker, blocked} {
+		if _, ok := r.tasks[id]; !ok {
+			return core.NewTaskNotFoundError(id)
+		}
+	}
+
+	if r.reaches(blocked, blocker) {
+		return core.NewDependencyCycleError(blocker, blocked)
+	}
+
+	return r.addDependency(blocker, blocked, core.AgentID(ctx), time.Now().UTC().Truncate(time.Millisecond))
+}
+
+// ListDependencies returns every dependency, ordered by the creation order of the blocked task,
+// then of the blocker.
+func (r *Repo) ListDependencies(_ context.Context) ([]core.Dependency, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	position := make(map[core.ID]int, len(r.order))
+	for i, id := range r.order {
+		position[id] = i
+	}
+
+	deps := slices.Clone(r.deps)
+	if deps == nil {
+		deps = []core.Dependency{}
+	}
+
+	slices.SortFunc(deps, func(a, b core.Dependency) int {
+		if c := position[a.Blocked] - position[b.Blocked]; c != 0 {
+			return c
+		}
+
+		return position[a.Blocker] - position[b.Blocker]
+	})
+
+	return deps, nil
+}
+
+// ReadyTasks returns the open tasks whose blockers and children are all done and that match f,
+// ordered by priority (most urgent first), then creation time, then creation order.
+func (r *Repo) ReadyTasks(_ context.Context, f core.ReadyFilter) ([]core.Task, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	notDone := make(map[core.ID]bool, len(r.order))
+
+	for _, id := range r.order {
+		task := r.tasks[id]
+		if task.Status == core.StatusDone {
+			continue
+		}
+
+		notDone[task.ParentID] = true // a parent with a child that is not done is not ready
+	}
+
+	for _, dep := range r.deps {
+		if r.tasks[dep.Blocker].Status != core.StatusDone {
+			notDone[dep.Blocked] = true
+		}
+	}
+
+	ready := []core.Task{}
+
+	for _, id := range r.order {
+		task := r.tasks[id]
+		if task.Status != core.StatusOpen || notDone[id] {
+			continue
+		}
+
+		if f.Label != "" && !slices.Contains(task.Labels, f.Label) {
+			continue
+		}
+
+		ready = append(ready, copyTask(&task))
+	}
+
+	// r.order is creation order and the sort is stable, so ties keep it.
+	slices.SortStableFunc(ready, func(a, b core.Task) int {
+		if c := a.Priority - b.Priority; c != 0 {
+			return c
+		}
+
+		return a.CreatedAt.Compare(b.CreatedAt)
+	})
+
+	return ready, nil
+}
+
+// reaches reports whether to can be reached from from by following dependencies from blocker to
+// blocked; a task reaches itself. The caller must hold r.mu.
+func (r *Repo) reaches(from, to core.ID) bool {
+	seen := map[core.ID]bool{from: true}
+	stack := []core.ID{from}
+
+	for len(stack) > 0 {
+		id := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+
+		if id == to {
+			return true
+		}
+
+		for _, dep := range r.deps {
+			if dep.Blocker == id && !seen[dep.Blocked] {
+				seen[dep.Blocked] = true
+				stack = append(stack, dep.Blocked)
+			}
+		}
+	}
+
+	return false
+}
+
+// addDependency stores the dependency, if it is new, with a dependency_added event on blocked.
+// Both tasks must exist and the caller must hold r.mu for writing.
+func (r *Repo) addDependency(blocker, blocked core.ID, actor string, now time.Time) error {
+	dep := core.Dependency{Blocker: blocker, Blocked: blocked}
+	if slices.Contains(r.deps, dep) {
+		return nil
+	}
+
+	payload, err := json.Marshal(dependencyPayload{Blocker: blocker})
+	if err != nil {
+		return fmt.Errorf("failed to encode event payload: %w", err)
+	}
+
+	r.deps = append(r.deps, dep)
+	r.events = append(r.events, core.Event{
+		Seq:     uint64(len(r.events)) + 1,
+		TaskID:  blocked,
+		Kind:    core.EventDependencyAdded,
+		Actor:   actor,
+		Payload: string(payload),
+		At:      now,
+	})
+
+	return nil
 }
 
 // copyTask returns a copy of task that shares no memory with it.
