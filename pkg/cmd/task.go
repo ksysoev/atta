@@ -75,6 +75,46 @@ func (r *showResult) WriteText(w io.Writer) error {
 	return nil
 }
 
+// blockResult is the output of the block command: the recorded dependency.
+type blockResult struct {
+	core.Dependency
+}
+
+// WriteText writes the dependency, e.g. "T-0001 blocks T-0002".
+func (r *blockResult) WriteText(w io.Writer) error {
+	if _, err := fmt.Fprintf(w, "%s blocks %s\n", r.Blocker, r.Blocked); err != nil {
+		return fmt.Errorf("failed to write text: %w", err)
+	}
+
+	return nil
+}
+
+// treeResult is the output of the tree command: the root nodes shown, as a JSON array.
+type treeResult []core.TreeNode
+
+// WriteText writes one line per task, e.g. "T-0001 [open] Epic", indented by two spaces per
+// level below the roots shown.
+func (r treeResult) WriteText(w io.Writer) error {
+	var b strings.Builder
+
+	var write func(nodes []core.TreeNode, depth int)
+
+	write = func(nodes []core.TreeNode, depth int) {
+		for i := range nodes {
+			fmt.Fprintf(&b, "%s%s [%s] %s\n", strings.Repeat("  ", depth), nodes[i].ID, nodes[i].Status, nodes[i].Title)
+			write(nodes[i].Children, depth+1)
+		}
+	}
+
+	write(r, 0)
+
+	if _, err := io.WriteString(w, b.String()); err != nil {
+		return fmt.Errorf("failed to write text: %w", err)
+	}
+
+	return nil
+}
+
 // orDash returns s, or "-" when s is empty.
 func orDash(s string) string {
 	if s == "" {
@@ -105,6 +145,7 @@ func newAddCmd(sess *session) *cobra.Command {
 	var (
 		parent   string
 		in       core.NewTask
+		blocks   []string
 		priority int
 	)
 
@@ -115,6 +156,11 @@ func newAddCmd(sess *session) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in.Title = args[0]
 			in.ParentID = core.ID(parent)
+
+			in.Blocks = make([]core.ID, 0, len(blocks))
+			for _, id := range blocks {
+				in.Blocks = append(in.Blocks, core.ID(id))
+			}
 
 			in.Priority = nil
 			if cmd.Flags().Changed("priority") {
@@ -140,6 +186,7 @@ func newAddCmd(sess *session) *cobra.Command {
 	flags.StringVar(&in.Decisions, "decisions", "", "decisions passed down to subtasks as context")
 	flags.IntVar(&priority, "priority", core.DefaultPriority, "priority, lower is more urgent (>= 0)")
 	flags.StringArrayVar(&in.Labels, "label", nil, "label to attach; repeat for several")
+	flags.StringArrayVar(&blocks, "blocks", nil, "ID of a task the new task blocks; repeat for several")
 
 	return cmd
 }
@@ -158,6 +205,53 @@ func newShowCmd(sess *session) *cobra.Command {
 				}
 
 				return printResult(cmd, &showResult{TaskDetails: details})
+			})
+		},
+	}
+}
+
+// newBlockCmd returns the block command, which records that one existing task blocks another.
+func newBlockCmd(sess *session) *cobra.Command {
+	return &cobra.Command{
+		Use:   "block BLOCKER BLOCKED",
+		Short: "Record that BLOCKER blocks BLOCKED",
+		Long: "Record that BLOCKER must be done before BLOCKED is ready. Recording an existing " +
+			"dependency again does nothing; a dependency that would create a cycle is rejected.",
+		Args: usageArgs(cobra.ExactArgs(2)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			blocker, blocked := core.ID(args[0]), core.ID(args[1])
+
+			return withService(cmd, sess, func(svc *core.Service) error {
+				if err := svc.AddDependency(cmd.Context(), blocker, blocked); err != nil {
+					return fmt.Errorf("failed to block task: %w", err)
+				}
+
+				return printResult(cmd, &blockResult{Dependency: core.Dependency{Blocker: blocker, Blocked: blocked}})
+			})
+		},
+	}
+}
+
+// newTreeCmd returns the tree command, which prints the task hierarchy, or the subtree under one
+// task, with computed statuses.
+func newTreeCmd(sess *session) *cobra.Command {
+	return &cobra.Command{
+		Use:   "tree [ID]",
+		Short: "Show the task hierarchy, or the subtree under ID, with blocked tasks marked",
+		Args:  usageArgs(cobra.MaximumNArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var root core.ID
+			if len(args) == 1 {
+				root = core.ID(args[0])
+			}
+
+			return withService(cmd, sess, func(svc *core.Service) error {
+				nodes, err := svc.Tree(cmd.Context(), root)
+				if err != nil {
+					return fmt.Errorf("failed to show tree: %w", err)
+				}
+
+				return printResult(cmd, treeResult(nodes))
 			})
 		},
 	}

@@ -306,7 +306,8 @@ Every command prints human text by default and stable JSON with `--json`; the MC
 | --- | --- | --- |
 | `atta init` | human | Creates `.atta/`, the database, and an agent snippet for AGENTS.md / CLAUDE.md |
 | `atta add "title" [--parent ID] [--needs res] [--blocks ID] [--goal ...]` | human, planner agent | Creates a task; `--from-file plan.md` imports a tree |
-| `atta ready [--explain]` | both | Lists claimable tasks; `--explain` shows why others are blocked |
+| `atta block BLOCKER BLOCKED` | human, planner agent | Records that BLOCKER must be done before BLOCKED; rejects cycles |
+| `atta ready [--label L] [--explain]` | both | Lists claimable tasks; `--explain` shows why others are blocked |
 | `atta next [--wait] [--label L] [--lease 10m]` | worker agent | Claims one task, prints it with context, returns the claim token |
 | `atta show ID [--context] [--budget N]` | both | Shows a task, or its full context brief |
 | `atta renew` / `atta lock RES --try` | worker agent | Extends the lease / adds a resource lock |

@@ -23,7 +23,7 @@ func TestInitCommand(t *testing.T) {
 		names = append(names, sub.Name())
 	}
 
-	assert.ElementsMatch(t, []string{"init", "add", "show"}, names)
+	assert.ElementsMatch(t, []string{"init", "add", "show", "block", "ready", "tree"}, names)
 }
 
 func TestInitCommandFlagDefaults(t *testing.T) {
