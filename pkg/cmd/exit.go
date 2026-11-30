@@ -24,7 +24,7 @@ type UsageError struct {
 }
 
 // NewUsageError wraps err as a UsageError.
-func NewUsageError(err error) error {
+func NewUsageError(err error) *UsageError {
 	return &UsageError{err: err}
 }
 

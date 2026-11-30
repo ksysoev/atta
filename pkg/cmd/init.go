@@ -33,7 +33,12 @@ func InitCommand(build BuildInfo) *cobra.Command {
 			}
 
 			if err := initLogger(cmd.ErrOrStderr(), cfg, build); err != nil {
-				return fmt.Errorf("failed to init logger: %w", err)
+				err = fmt.Errorf("failed to init logger: %w", err)
+				if cmd.Flags().Changed(configFlags["log_level"]) {
+					return NewUsageError(err)
+				}
+
+				return err
 			}
 
 			slog.DebugContext(cmd.Context(), "config loaded",

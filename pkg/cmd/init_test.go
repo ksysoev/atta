@@ -18,12 +18,28 @@ func TestInitCommand(t *testing.T) {
 	assert.Equal(t, "1.2.3", cmd.Version)
 	assert.NotEmpty(t, cmd.Short)
 	assert.Empty(t, cmd.Commands())
+}
 
-	flags := cmd.PersistentFlags()
-	assert.Equal(t, "info", flags.Lookup("log-level").DefValue)
-	assert.Equal(t, "true", flags.Lookup("log-text").DefValue)
-	assert.Equal(t, ".atta/config.yml", flags.Lookup("config").DefValue)
-	assert.Equal(t, "false", flags.Lookup("json").DefValue)
+func TestInitCommandFlagDefaults(t *testing.T) {
+	flags := InitCommand(BuildInfo{AppName: "atta"}).PersistentFlags()
+
+	tests := []struct {
+		name string
+		want string
+	}{
+		{name: "log-level", want: "info"},
+		{name: "log-text", want: "true"},
+		{name: "config", want: ".atta/config.yml"},
+		{name: "json", want: "false"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flag := flags.Lookup(tt.name)
+			require.NotNil(t, flag)
+			assert.Equal(t, tt.want, flag.DefValue)
+		})
+	}
 }
 
 // runRoot executes the root command with args in an empty temp dir and returns the exit code
@@ -31,6 +47,7 @@ func TestInitCommand(t *testing.T) {
 func runRoot(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	t.Chdir(t.TempDir())
+	keepDefaultLogger(t)
 
 	var out, errOut bytes.Buffer
 
@@ -103,8 +120,14 @@ func TestRootCommand(t *testing.T) {
 			wantStderr: "failed to read config file missing.yml",
 		},
 		{
-			name:       "invalid log level is an error",
+			name:       "invalid log level flag is a usage error",
 			args:       []string{"--log-level", "loud"},
+			wantCode:   ExitUsage,
+			wantStderr: `invalid log level "loud"`,
+		},
+		{
+			name:       "invalid log level from env is an error",
+			env:        map[string]string{"ATTA_LOG_LEVEL": "loud"},
 			wantCode:   ExitError,
 			wantStderr: `invalid log level "loud"`,
 		},

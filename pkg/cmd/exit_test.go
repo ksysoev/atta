@@ -28,9 +28,20 @@ func TestExitCode(t *testing.T) {
 }
 
 func TestUsageError(t *testing.T) {
-	inner := errors.New("unknown flag: --nope")
-	err := NewUsageError(inner)
+	tests := []struct {
+		inner error
+		name  string
+	}{
+		{name: "flag error", inner: errors.New("unknown flag: --nope")},
+		{name: "wrapped error", inner: fmt.Errorf("parse: %w", errors.New("bad value"))},
+	}
 
-	assert.Equal(t, "unknown flag: --nope", err.Error())
-	assert.ErrorIs(t, err, inner)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := NewUsageError(tt.inner)
+
+			assert.Equal(t, tt.inner.Error(), err.Error())
+			assert.ErrorIs(t, err, tt.inner)
+		})
+	}
 }

@@ -38,7 +38,8 @@ var configFlags = map[string]string{
 // and the config file named by the --config flag. A missing file at the default path is not an
 // error; a missing file at an explicitly given path, or a file that cannot be parsed, is.
 func loadConfig(flags *pflag.FlagSet) (*appConfig, error) {
-	v := viper.New()
+	// Binding the struct lets environment variables set keys that no flag or file mentions.
+	v := viper.NewWithOptions(viper.ExperimentalBindStruct())
 
 	v.SetEnvPrefix(envPrefix)
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
