@@ -9,6 +9,7 @@ package output
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 )
@@ -32,8 +33,13 @@ func New(w io.Writer, asJSON bool) *Printer {
 	return &Printer{w: w, asJSON: asJSON}
 }
 
-// Print writes result in the Printer's format. It returns an error if encoding or writing fails.
+// Print writes result in the Printer's format. JSON output does not escape HTML characters.
+// It returns an error if result is nil or if encoding or writing fails.
 func (p *Printer) Print(result Texter) error {
+	if result == nil {
+		return errors.New("no result to print")
+	}
+
 	if !p.asJSON {
 		if err := result.WriteText(p.w); err != nil {
 			return fmt.Errorf("failed to write output: %w", err)
@@ -42,7 +48,10 @@ func (p *Printer) Print(result Texter) error {
 		return nil
 	}
 
-	if err := json.NewEncoder(p.w).Encode(result); err != nil {
+	enc := json.NewEncoder(p.w)
+	enc.SetEscapeHTML(false) // agents read titles and paths verbatim
+
+	if err := enc.Encode(result); err != nil {
 		return fmt.Errorf("failed to write JSON output: %w", err)
 	}
 

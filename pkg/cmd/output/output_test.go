@@ -46,6 +46,17 @@ func TestPrinterPrint(t *testing.T) {
 			want:   "{\"name\":\"build\",\"id\":7}\n",
 		},
 		{
+			name:   "JSON keeps HTML characters",
+			result: sampleResult{ID: 1, Name: "fix a&b <x>"},
+			asJSON: true,
+			want:   "{\"name\":\"fix a&b <x>\",\"id\":1}\n",
+		},
+		{
+			name:    "nil result",
+			result:  nil,
+			wantErr: true,
+		},
+		{
 			name:    "text write error",
 			result:  sampleResult{err: errors.New("closed")},
 			wantErr: true,

@@ -15,6 +15,8 @@ import (
 // slog.Logger.WithGroup.
 type ContextHandler struct {
 	base slog.Handler
+	// derived is base with every derive step applied; used for records without context attributes.
+	derived slog.Handler
 	// derive replays the WithAttrs and WithGroup calls made on this handler, in order,
 	// on top of base once the context attributes are added.
 	derive []func(slog.Handler) slog.Handler
@@ -23,9 +25,9 @@ type ContextHandler struct {
 // NewContextHandler returns a ContextHandler that writes through h and tags each record with
 // app and ver.
 func NewContextHandler(h slog.Handler, app, ver string) *ContextHandler {
-	return &ContextHandler{
-		base: h.WithAttrs([]slog.Attr{slog.String("app", app), slog.String("ver", ver)}),
-	}
+	base := h.WithAttrs([]slog.Attr{slog.String("app", app), slog.String("ver", ver)})
+
+	return &ContextHandler{base: base, derived: base}
 }
 
 // Enabled reports whether the underlying handler handles records at the given level.
@@ -39,8 +41,6 @@ func (h *ContextHandler) Enabled(ctx context.Context, level slog.Level) bool {
 //
 //nolint:gocritic // slog.Handler requires slog.Record to be passed by value
 func (h *ContextHandler) Handle(ctx context.Context, r slog.Record) error {
-	handler := h.base
-
 	var ctxAttrs []slog.Attr
 	if agentID := core.AgentID(ctx); agentID != "" {
 		ctxAttrs = append(ctxAttrs, slog.String("agent_id", agentID))
@@ -50,10 +50,11 @@ func (h *ContextHandler) Handle(ctx context.Context, r slog.Record) error {
 		ctxAttrs = append(ctxAttrs, slog.String("claim_id", claimID))
 	}
 
-	if len(ctxAttrs) > 0 {
-		handler = handler.WithAttrs(ctxAttrs)
+	if len(ctxAttrs) == 0 {
+		return h.derived.Handle(ctx, r)
 	}
 
+	handler := h.base.WithAttrs(ctxAttrs)
 	for _, derive := range h.derive {
 		handler = derive(handler)
 	}
@@ -84,7 +85,7 @@ func (h *ContextHandler) with(step func(slog.Handler) slog.Handler) *ContextHand
 	derive := make([]func(slog.Handler) slog.Handler, 0, len(h.derive)+1)
 	derive = append(derive, h.derive...)
 
-	return &ContextHandler{base: h.base, derive: append(derive, step)}
+	return &ContextHandler{base: h.base, derived: step(h.derived), derive: append(derive, step)}
 }
 
 // initLogger sets the default slog logger. Logs are written to w (stderr in the CLI) so stdout

@@ -106,6 +106,16 @@ func TestContextHandler(t *testing.T) {
 			want:   map[string]any{"extra": "kept", "agent_id": "host:42", "app": "atta"},
 		},
 		{
+			name:   "group without identity keeps app at top level",
+			ctx:    context.Background(),
+			derive: func(l *slog.Logger) *slog.Logger { return l.WithGroup("task").With("id", "t-1") },
+			want: map[string]any{
+				"app":  "atta",
+				"task": map[string]any{"id": "t-1", "n": float64(2)},
+			},
+			absent: []string{"agent_id"},
+		},
+		{
 			name:   "group does not capture context attrs",
 			ctx:    identity,
 			derive: func(l *slog.Logger) *slog.Logger { return l.With("before", 1).WithGroup("task").With("id", "t-1") },
