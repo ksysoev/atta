@@ -22,9 +22,13 @@ go build ./cmd/atta
 ./atta add "Sub" --parent T-0001     # T-0002, a child of T-0001
 ./atta show T-0001                   # the task, its status and its children
 ./atta show T-0001 --json            # the same as JSON
+./atta add "Schema" --blocks T-0002  # T-0003, which must be done before T-0002
+./atta block T-0003 T-0001           # record that an existing task blocks another
+./atta ready                         # tasks that can be claimed now, most urgent first
+./atta tree                          # the hierarchy; open tasks with unfinished blockers show [blocked]
 ```
 
-`add` also takes `--body`, `--goal`, `--constraints`, `--decisions`, `--priority` (default 2, lower is more urgent) and a repeatable `--label`. Each queue is its own SQLite file `<store.sqlite.dir>/<queue>.db`; pick one with `--queue` or `ATTA_QUEUE` (default `atta`; names match `[a-z0-9_-]+`), e.g. `atta --queue review init`. Changes are recorded under the agent identity from `--agent` or `ATTA_AGENT` (default `hostname:pid`).
+`add` also takes `--body`, `--goal`, `--constraints`, `--decisions`, `--priority` (default 2, lower is more urgent), a repeatable `--label` and a repeatable `--blocks ID`. A dependency that would make two tasks wait on each other, through blockers or children, is rejected with exit code 1: a task cannot block itself, its own descendants, or any task it already waits on. `ready` lists open tasks whose blockers and children are all done, ordered by priority then age, and takes `--label L` to filter; `tree [ID]` prints the whole hierarchy or the subtree under ID. Both print a JSON array with `--json`. Each queue is its own SQLite file `<store.sqlite.dir>/<queue>.db`; pick one with `--queue` or `ATTA_QUEUE` (default `atta`; names match `[a-z0-9_-]+`), e.g. `atta --queue review init`. Changes are recorded under the agent identity from `--agent` or `ATTA_AGENT` (default `hostname:pid`).
 
 The default backend is SQLite (`store.type: sqlite`). `store.type: memory` (`ATTA_STORE_TYPE=memory`) keeps tasks only for the lifetime of one process, so every CLI invocation starts with an empty queue; it is meant for tests, not for real work.
 

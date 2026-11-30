@@ -26,9 +26,26 @@ func TestConformance(t *testing.T) {
 				t.Helper()
 
 				return tt.newStore()
-			})
+			}, setStatus)
 		})
 	}
+}
+
+// setStatus sets the status of a task in a memory Repo; no Repo method changes status yet.
+func setStatus(t *testing.T, s repotest.Store, id core.ID, status core.Status) {
+	t.Helper()
+
+	r, ok := s.(*Repo)
+	require.True(t, ok, "store is a *Repo")
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	task, ok := r.tasks[id]
+	require.True(t, ok, "task %s exists", id)
+
+	task.Status = status
+	r.tasks[id] = task
 }
 
 func TestZeroValueRepo(t *testing.T) {

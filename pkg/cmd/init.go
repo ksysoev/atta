@@ -93,6 +93,9 @@ func InitCommand(build BuildInfo) *cobra.Command {
 		newQueueInitCmd(sess),
 		newAddCmd(sess),
 		newShowCmd(sess),
+		newBlockCmd(sess),
+		newReadyCmd(sess),
+		newTreeCmd(sess),
 	)
 
 	return cmd

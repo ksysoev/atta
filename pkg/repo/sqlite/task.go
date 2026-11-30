@@ -31,8 +31,9 @@ type rowScanner interface {
 }
 
 // CreateTask stores a new open task and its created event in one transaction, assigning the
-// next ID from the queue's counter. It returns a core.ErrNotFound error, and stores nothing,
-// if the parent does not exist.
+// next ID from the queue's counter. In the same transaction it records that the task blocks each
+// task in nt.Blocks, with a dependency_added event on each. It returns a core.ErrNotFound error,
+// and stores nothing, if the parent or a blocked task does not exist.
 func (r *Repo) CreateTask(ctx context.Context, nt *core.NewTask) (core.Task, error) {
 	labels, err := json.Marshal(nonNil(nt.Labels))
 	if err != nil {
@@ -68,6 +69,13 @@ func (r *Repo) CreateTask(ctx context.Context, nt *core.NewTask) (core.Task, err
 		}
 	}
 
+	// Checked before the ID is allocated, so the new task can never be one of its blocked tasks.
+	for _, blocked := range nt.Blocks {
+		if err := mustExist(ctx, tx, blocked); err != nil {
+			return core.Task{}, err
+		}
+	}
+
 	var n int64
 
 	err = tx.QueryRowContext(ctx, `INSERT INTO counters (name, value) VALUES (?, 1)
@@ -93,6 +101,12 @@ func (r *Repo) CreateTask(ctx context.Context, nt *core.NewTask) (core.Task, err
 		string(id), string(core.EventCreated), nt.Actor, string(payload), now)
 	if err != nil {
 		return core.Task{}, fmt.Errorf("failed to insert created event: %w", err)
+	}
+
+	for _, blocked := range nt.Blocks {
+		if err := insertDependency(ctx, tx, id, blocked, nt.Actor, now); err != nil {
+			return core.Task{}, err
+		}
 	}
 
 	task, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks t WHERE t.id = ?`, string(id)))
@@ -204,9 +218,14 @@ func (r *Repo) TaskEvents(ctx context.Context, id core.ID) ([]core.Event, error)
 
 // mustExist returns a core.ErrNotFound error unless the task exists.
 func (r *Repo) mustExist(ctx context.Context, id core.ID) error {
+	return mustExist(ctx, r.db, id)
+}
+
+// mustExist returns a core.ErrNotFound error unless the task exists, reading through q.
+func mustExist(ctx context.Context, q querier, id core.ID) error {
 	var exists int
 
-	err := r.db.QueryRowContext(ctx, `SELECT 1 FROM tasks WHERE id = ?`, string(id)).Scan(&exists)
+	err := q.QueryRowContext(ctx, `SELECT 1 FROM tasks WHERE id = ?`, string(id)).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return core.NewTaskNotFoundError(id)
 	}

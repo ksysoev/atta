@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -44,6 +45,46 @@ func runSteps(t *testing.T, steps []step) {
 			require.NoError(t, os.Unsetenv(key))
 		}
 	}
+}
+
+// mustRun runs atta in the current directory, requires it to succeed and returns its stdout.
+func mustRun(t *testing.T, args ...string) string {
+	t.Helper()
+
+	code, stdout, stderr := runInCwd(t, args...)
+	require.Equal(t, ExitOK, code, "%v: stderr: %s", args, stderr)
+
+	return stdout
+}
+
+// openQueue opens the default queue in the current directory; it is closed when the test ends.
+func openQueue(t *testing.T) *sqlite.Repo {
+	t.Helper()
+
+	repo, err := sqlite.Open(context.Background(), sqlite.Config{Dir: sqlite.DefaultDir}, core.DefaultQueue)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { assert.NoError(t, repo.Close()) })
+
+	return repo
+}
+
+// setStatus sets the status of a task in the default queue in the current directory; no
+// command changes status yet.
+func setStatus(t *testing.T, id core.ID, status core.Status) {
+	t.Helper()
+
+	db, err := sql.Open("sqlite", sqlite.Path(sqlite.Config{Dir: sqlite.DefaultDir}, core.DefaultQueue))
+	require.NoError(t, err)
+
+	defer func() { assert.NoError(t, db.Close()) }()
+
+	res, err := db.ExecContext(context.Background(), `UPDATE tasks SET status = ? WHERE id = ?`, string(status), string(id))
+	require.NoError(t, err)
+
+	n, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n, "task %s exists", id)
 }
 
 func TestQueueCommands(t *testing.T) {
@@ -382,4 +423,257 @@ func TestCreatedEventActor(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBlockCommand(t *testing.T) {
+	initSteps := []step{
+		{args: []string{"init"}},
+		{args: []string{"add", "A"}},
+		{args: []string{"add", "B"}},
+		{args: []string{"add", "C"}},
+	}
+
+	tests := []struct {
+		name     string
+		steps    []step
+		wantDeps []core.Dependency
+	}{
+		{
+			name: "block prints the dependency",
+			steps: []step{
+				{args: []string{"block", "T-0001", "T-0002"}, wantStdout: "T-0001 blocks T-0002\n"},
+				{args: []string{"--json", "block", "T-0002", "T-0003"}, wantStdout: `{"blocker":"T-0002","blocked":"T-0003"}` + "\n"},
+				{args: []string{"block", "T-0001", "T-0002"}, wantStdout: "T-0001 blocks T-0002\n"},
+			},
+			wantDeps: []core.Dependency{{Blocker: "T-0001", Blocked: "T-0002"}, {Blocker: "T-0002", Blocked: "T-0003"}},
+		},
+		{
+			name: "block prints and stores trimmed IDs",
+			steps: []step{
+				{args: []string{"block", " T-0001 ", "T-0002\t"}, wantStdout: "T-0001 blocks T-0002\n"},
+				{args: []string{"--json", "block", " T-0002", "T-0003 "}, wantStdout: `{"blocker":"T-0002","blocked":"T-0003"}` + "\n"},
+			},
+			wantDeps: []core.Dependency{{Blocker: "T-0001", Blocked: "T-0002"}, {Blocker: "T-0002", Blocked: "T-0003"}},
+		},
+		{
+			name: "a parent cannot block its child, but a child can block its parent",
+			steps: []step{
+				{args: []string{"add", "Sub", "--parent", "T-0001"}, wantStdout: "T-0004\n"},
+				{args: []string{"block", "T-0001", "T-0004"}, wantCode: ExitError, wantStderr: "T-0001 cannot block T-0004: dependency cycle"},
+				{args: []string{"block", "T-0002", "T-0004"}},
+				{args: []string{"block", "T-0001", "T-0002"}, wantCode: ExitError, wantStderr: "T-0001 cannot block T-0002: dependency cycle"},
+				{args: []string{"block", "T-0004", "T-0001"}, wantStdout: "T-0004 blocks T-0001\n"},
+			},
+			wantDeps: []core.Dependency{{Blocker: "T-0004", Blocked: "T-0001"}, {Blocker: "T-0002", Blocked: "T-0004"}},
+		},
+		{
+			name: "a cycle is rejected and nothing is written",
+			steps: []step{
+				{args: []string{"block", "T-0001", "T-0002"}},
+				{args: []string{"block", "T-0002", "T-0003"}},
+				{args: []string{"block", "T-0002", "T-0001"}, wantCode: ExitError, wantStderr: "T-0002 cannot block T-0001: dependency cycle"},
+				{args: []string{"block", "T-0003", "T-0001"}, wantCode: ExitError, wantStderr: "T-0003 cannot block T-0001: dependency cycle"},
+				{args: []string{"block", "T-0001", "T-0001"}, wantCode: ExitError, wantStderr: "T-0001 cannot block T-0001: dependency cycle"},
+			},
+			wantDeps: []core.Dependency{{Blocker: "T-0001", Blocked: "T-0002"}, {Blocker: "T-0002", Blocked: "T-0003"}},
+		},
+		{
+			name: "missing task is not found",
+			steps: []step{
+				{args: []string{"block", "T-9999", "T-0001"}, wantCode: ExitError, wantStderr: "task T-9999 not found"},
+				{args: []string{"block", "T-0001", "T-9999"}, wantCode: ExitError, wantStderr: "task T-9999 not found"},
+			},
+			wantDeps: []core.Dependency{},
+		},
+		{
+			name: "wrong arguments are usage errors",
+			steps: []step{
+				{args: []string{"block", "T-0001"}, wantCode: ExitUsage},
+				{args: []string{"block", "T-0001", "T-0002", "T-0003"}, wantCode: ExitUsage},
+				{args: []string{"block", " ", "T-0002"}, wantCode: ExitUsage, wantStderr: "invalid blocker"},
+			},
+			wantDeps: []core.Dependency{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runSteps(t, append(append([]step{}, initSteps...), tt.steps...))
+
+			deps, err := openQueue(t).ListDependencies(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantDeps, deps)
+		})
+	}
+}
+
+func TestCycleRecordsNoEvent(t *testing.T) {
+	runSteps(t, []step{
+		{args: []string{"init"}},
+		{args: []string{"add", "A"}},
+		{args: []string{"add", "B"}},
+		{args: []string{"block", "T-0001", "T-0002"}},
+		{args: []string{"block", "T-0002", "T-0001"}, wantCode: ExitError, wantStderr: "cycle"},
+	})
+
+	repo := openQueue(t)
+
+	tests := []struct {
+		name string
+		id   core.ID
+		want []core.EventKind
+	}{
+		{name: "the rejected blocked task", id: "T-0001", want: []core.EventKind{core.EventCreated}},
+		{name: "the accepted blocked task", id: "T-0002", want: []core.EventKind{core.EventCreated, core.EventDependencyAdded}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events, err := repo.TaskEvents(context.Background(), tt.id)
+			require.NoError(t, err)
+
+			kinds := make([]core.EventKind, 0, len(events))
+			for i := range events {
+				kinds = append(kinds, events[i].Kind)
+			}
+
+			assert.Equal(t, tt.want, kinds)
+		})
+	}
+}
+
+func TestAddBlocks(t *testing.T) {
+	tests := []struct {
+		name     string
+		steps    []step
+		wantDeps []core.Dependency
+	}{
+		{
+			name: "blocks is repeatable",
+			steps: []step{
+				{args: []string{"add", "C", "--blocks", "T-0002", "--blocks", "T-0001"}, wantStdout: "T-0003\n"},
+				{args: []string{"ready"}, wantStdout: "T-0003  P2  C\n"},
+			},
+			wantDeps: []core.Dependency{{Blocker: "T-0003", Blocked: "T-0001"}, {Blocker: "T-0003", Blocked: "T-0002"}},
+		},
+		{
+			name: "a missing blocked task is rejected and nothing is created",
+			steps: []step{
+				{args: []string{"add", "C", "--blocks", "T-0001", "--blocks", "T-9999"}, wantCode: ExitError, wantStderr: "task T-9999 not found"},
+				{args: []string{"show", "T-0003"}, wantCode: ExitError, wantStderr: "not found"},
+				{args: []string{"add", "D"}, wantStdout: "T-0003\n"},
+			},
+			wantDeps: []core.Dependency{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runSteps(t, append([]step{
+				{args: []string{"init"}},
+				{args: []string{"add", "A"}},
+				{args: []string{"add", "B"}},
+			}, tt.steps...))
+
+			deps, err := openQueue(t).ListDependencies(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantDeps, deps)
+		})
+	}
+}
+
+func TestTreeCommand(t *testing.T) {
+	t.Chdir(t.TempDir())
+	mustRun(t, "init")
+
+	assert.Empty(t, mustRun(t, "tree"), "an empty queue prints nothing")
+	assert.Equal(t, "[]\n", mustRun(t, "tree", "--json"), "an empty queue is an empty array")
+
+	mustRun(t, "add", "Epic")
+	mustRun(t, "add", "A", "--parent", "T-0001")
+	mustRun(t, "add", "B", "--parent", "T-0001")
+	mustRun(t, "add", "Leaf", "--parent", "T-0003")
+	mustRun(t, "add", "Other")
+	mustRun(t, "block", "T-0002", "T-0003")
+	mustRun(t, "block", "T-0005", "T-0002")
+	setStatus(t, "T-0005", core.StatusDone)
+
+	tests := []struct {
+		name string
+		want string
+		args []string
+	}{
+		{
+			name: "whole forest",
+			want: "T-0001 [open] Epic\n  T-0002 [open] A\n  T-0003 [blocked] B\n    T-0004 [open] Leaf\nT-0005 [done] Other\n",
+		},
+		{
+			name: "subtree",
+			args: []string{"T-0003"},
+			want: "T-0003 [blocked] B\n  T-0004 [open] Leaf\n",
+		},
+		{
+			name: "subtree with a padded ID",
+			args: []string{" T-0003 "},
+			want: "T-0003 [blocked] B\n  T-0004 [open] Leaf\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, mustRun(t, append([]string{"tree"}, tt.args...)...))
+		})
+	}
+
+	code, _, stderr := runInCwd(t, "tree", "a", "b")
+	assert.Equal(t, ExitUsage, code, stderr)
+}
+
+// treeJSON is the JSON output of one tree node.
+type treeJSON struct {
+	ID        string     `json:"id"`
+	Title     string     `json:"title"`
+	Status    string     `json:"status"`
+	Labels    []string   `json:"labels"`
+	BlockedBy []string   `json:"blocked_by"`
+	Children  []treeJSON `json:"children"`
+	Priority  int        `json:"priority"`
+}
+
+func TestTreeJSON(t *testing.T) {
+	runSteps(t, []step{
+		{args: []string{"init"}},
+		{args: []string{"add", "Epic", "--label", "x", "--priority", "1"}},
+		{args: []string{"add", "A", "--parent", "T-0001"}},
+		{args: []string{"add", "B", "--parent", "T-0001", "--blocks", "T-0002"}},
+	})
+
+	a := treeJSON{ID: "T-0002", Title: "A", Status: "blocked", Priority: 2, Labels: []string{}, BlockedBy: []string{"T-0003"}, Children: []treeJSON{}}
+	b := treeJSON{ID: "T-0003", Title: "B", Status: "open", Priority: 2, Labels: []string{}, BlockedBy: []string{}, Children: []treeJSON{}}
+	epic := treeJSON{ID: "T-0001", Title: "Epic", Status: "open", Priority: 1, Labels: []string{"x"}, BlockedBy: []string{}, Children: []treeJSON{a, b}}
+
+	tests := []struct {
+		name string
+		args []string
+		want []treeJSON
+	}{
+		{name: "forest", want: []treeJSON{epic}},
+		{name: "subtree is a one-element array", args: []string{"T-0002"}, want: []treeJSON{a}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout := mustRun(t, append([]string{"tree", "--json"}, tt.args...)...)
+
+			var got []treeJSON
+			require.NoError(t, json.Unmarshal([]byte(stdout), &got), stdout)
+			assert.Equal(t, tt.want, got)
+
+			assert.Equal(t, stdout, mustRun(t, append([]string{"tree", "--json"}, tt.args...)...), "output is stable")
+		})
+	}
+
+	code, _, stderr := runInCwd(t, "tree", "T-9999")
+	assert.Equal(t, ExitError, code)
+	assert.Contains(t, stderr, "task T-9999 not found")
 }

@@ -36,6 +36,9 @@ const (
 	StatusFailed Status = "failed"
 	// StatusCancelled means the task was cancelled.
 	StatusCancelled Status = "cancelled"
+	// StatusBlocked is a display-only status for an open task with at least one blocker that is
+	// not done. It is computed when tasks are shown and never stored.
+	StatusBlocked Status = "blocked"
 )
 
 // EventKind is the kind of change recorded by an Event.
@@ -45,6 +48,9 @@ type EventKind string
 const (
 	// EventCreated is recorded when a task is created.
 	EventCreated EventKind = "created"
+	// EventDependencyAdded is recorded on the blocked task when a dependency is added; its payload
+	// is {"blocker": "<id>"}.
+	EventDependencyAdded EventKind = "dependency_added"
 )
 
 // Task is a unit of work an agent can claim. Tasks form a tree through ParentID.
@@ -76,6 +82,8 @@ type NewTask struct {
 	Decisions   string
 	Actor       string
 	Labels      []string
+	// Blocks lists the IDs of existing tasks the new task blocks.
+	Blocks []ID
 }
 
 // PriorityOrDefault returns the priority t asks for, or DefaultPriority when it is nil.
@@ -107,6 +115,33 @@ type Filter struct {
 type TaskDetails struct {
 	Children []ID `json:"children"`
 	Task
+}
+
+// Dependency records that the Blocker task must be done before the Blocked task is ready.
+type Dependency struct {
+	Blocker ID `json:"blocker"`
+	Blocked ID `json:"blocked"`
+}
+
+// ReadyFilter selects ready tasks. The zero value matches every ready task.
+type ReadyFilter struct {
+	// Label, when not empty, keeps only tasks that carry this label.
+	Label string
+}
+
+// TreeNode is a task in the task hierarchy, with its display status and its children.
+type TreeNode struct {
+	ID    ID     `json:"id"`
+	Title string `json:"title"`
+	// Status is the display status: StatusBlocked for an open task with a blocker that is not
+	// done, otherwise the stored status.
+	Status Status   `json:"status"`
+	Labels []string `json:"labels"`
+	// BlockedBy lists the blockers of the task that are not done, in dependency order; never nil.
+	BlockedBy []ID `json:"blocked_by"`
+	// Children are the direct children of the task in creation order; never nil.
+	Children []TreeNode `json:"children"`
+	Priority int        `json:"priority"`
 }
 
 // ValidateQueueName returns a ValidationError unless name matches [a-z0-9_-]+.
