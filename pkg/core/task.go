@@ -69,24 +69,26 @@ func (s *Service) ShowTask(ctx context.Context, id ID) (TaskDetails, error) {
 
 // AddDependency records that blocker must be done before blocked is ready. Both IDs are trimmed
 // and must not be empty. It returns an ErrInvalid error for an empty ID, an ErrNotFound error
-// if either task does not exist, and an ErrConflict error if the dependency would create a cycle,
-// including a task blocking itself. Adding an existing dependency again is not an error.
-func (s *Service) AddDependency(ctx context.Context, blocker, blocked ID) error {
+// if either task does not exist, and an ErrConflict error if the dependency would create a cycle
+// (see NewDependencyCycleError), including a task blocking itself or one of its descendants.
+// Adding an existing dependency again is not an error. It returns the dependency with the
+// trimmed IDs.
+func (s *Service) AddDependency(ctx context.Context, blocker, blocked ID) (Dependency, error) {
 	blocker = ID(strings.TrimSpace(string(blocker)))
 	if blocker == "" {
-		return NewValidationError("blocker", "must not be empty")
+		return Dependency{}, NewValidationError("blocker", "must not be empty")
 	}
 
 	blocked = ID(strings.TrimSpace(string(blocked)))
 	if blocked == "" {
-		return NewValidationError("blocked", "must not be empty")
+		return Dependency{}, NewValidationError("blocked", "must not be empty")
 	}
 
 	if err := s.tasks.AddDependency(ctx, blocker, blocked); err != nil {
-		return fmt.Errorf("failed to add dependency: %w", err)
+		return Dependency{}, fmt.Errorf("failed to add dependency: %w", err)
 	}
 
-	return nil
+	return Dependency{Blocker: blocker, Blocked: blocked}, nil
 }
 
 // ReadyTasks returns the tasks that can be claimed now: open tasks whose blockers and children
@@ -108,10 +110,11 @@ func (s *Service) ReadyTasks(ctx context.Context, f ReadyFilter) ([]Task, error)
 }
 
 // Tree returns the task hierarchy with display statuses: an open task with a blocker that is not
-// done is shown as StatusBlocked. With an empty root it returns every root task with its
-// descendants; otherwise it returns the one subtree under root, or an ErrNotFound error if root
-// does not exist. Tasks are in creation order. The result is never nil.
+// done is shown as StatusBlocked. root is trimmed; when empty, Tree returns every root task with
+// its descendants; otherwise it returns the one subtree under root, or an ErrNotFound error if
+// root does not exist. Tasks are in creation order. The result is never nil.
 func (s *Service) Tree(ctx context.Context, root ID) ([]TreeNode, error) {
+	root = ID(strings.TrimSpace(string(root)))
 	if root != "" {
 		if _, err := s.tasks.GetTask(ctx, root); err != nil {
 			return nil, fmt.Errorf("failed to get task: %w", err)

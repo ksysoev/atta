@@ -219,14 +219,13 @@ func newBlockCmd(sess *session) *cobra.Command {
 			"dependency again does nothing; a dependency that would create a cycle is rejected.",
 		Args: usageArgs(cobra.ExactArgs(2)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			blocker, blocked := core.ID(args[0]), core.ID(args[1])
-
 			return withService(cmd, sess, func(svc *core.Service) error {
-				if err := svc.AddDependency(cmd.Context(), blocker, blocked); err != nil {
+				dep, err := svc.AddDependency(cmd.Context(), core.ID(args[0]), core.ID(args[1]))
+				if err != nil {
 					return fmt.Errorf("failed to block task: %w", err)
 				}
 
-				return printResult(cmd, &blockResult{Dependency: core.Dependency{Blocker: blocker, Blocked: blocked}})
+				return printResult(cmd, &blockResult{Dependency: dep})
 			})
 		},
 	}

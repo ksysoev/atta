@@ -24,10 +24,10 @@ type taskStore interface {
 	TaskEvents(ctx context.Context, id ID) ([]Event, error)
 	// AddDependency records, in one atomic step, that blocker must be done before blocked is
 	// ready, together with a dependency_added event on blocked whose actor is the agent identity
-	// in ctx. It returns an ErrNotFound error if
-	// either task does not exist and an ErrConflict error if the dependency would create a cycle
-	// (including blocker == blocked); in both cases nothing is stored. Adding an existing
-	// dependency again stores nothing and is not an error.
+	// in ctx. It returns an ErrNotFound error if either task does not exist and an ErrConflict
+	// error if blocker already waits on blocked through blockers and children, or is blocked (see
+	// NewDependencyCycleError); in both cases nothing is stored. Adding an existing dependency
+	// again stores nothing and is not an error.
 	AddDependency(ctx context.Context, blocker, blocked ID) error
 	// ListDependencies returns every dependency, ordered by the creation order of the blocked
 	// task, then of the blocker.

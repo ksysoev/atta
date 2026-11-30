@@ -53,7 +53,8 @@ type Store interface {
 	TaskEvents(ctx context.Context, id core.ID) ([]core.Event, error)
 	// AddDependency records that blocker blocks blocked, with a dependency_added event on blocked,
 	// atomically. It returns a core.ErrNotFound error for a missing task and a core.ErrConflict
-	// error for a cycle, storing nothing; an existing dependency is left as it is.
+	// error if blocker already waits on blocked through blockers and children, or is blocked,
+	// storing nothing; an existing dependency is left as it is.
 	AddDependency(ctx context.Context, blocker, blocked core.ID) error
 	// ListDependencies returns every dependency ordered by blocked, then blocker, creation order.
 	ListDependencies(ctx context.Context) ([]core.Dependency, error)
@@ -92,6 +93,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store, setStatus SetStatus) {
 		{name: "created event", run: testCreatedEvent},
 		{name: "add dependency with missing task stores nothing", run: testAddDependencyMissing},
 		{name: "add dependency that makes a cycle stores nothing", run: testAddDependencyCycle},
+		{name: "add dependency that makes a cycle through children stores nothing", run: testAddDependencyHierarchyCycle},
 		{name: "add dependency records an event once", run: testAddDependencyEvent},
 		{name: "create with blocks stores dependencies", run: testCreateWithBlocks},
 		{name: "create with missing blocked task stores nothing", run: testCreateWithMissingBlocked},

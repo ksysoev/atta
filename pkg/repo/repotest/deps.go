@@ -117,6 +117,48 @@ func testAddDependencyCycle(t *testing.T, s Store) {
 	}
 }
 
+func testAddDependencyHierarchyCycle(t *testing.T, s Store) {
+	t.Helper()
+
+	parent := mustCreate(t, s, &core.NewTask{Title: "Parent"})
+	child := mustCreate(t, s, &core.NewTask{Title: "Child", ParentID: parent.ID})
+	grandchild := mustCreate(t, s, &core.NewTask{Title: "Grandchild", ParentID: child.ID})
+	other := mustCreate(t, s, &core.NewTask{Title: "Other"})
+
+	// The parent waits on its child, which waits on other.
+	mustBlock(t, s, other.ID, child.ID)
+
+	before := mustDeps(t, s)
+
+	tests := []struct {
+		name    string
+		blocker core.ID
+		blocked core.ID
+	}{
+		{name: "ancestor blocks child", blocker: parent.ID, blocked: child.ID},
+		{name: "ancestor blocks grandchild", blocker: parent.ID, blocked: grandchild.ID},
+		{name: "parent blocks its child's blocker", blocker: parent.ID, blocked: other.ID},
+		{name: "child blocks its own blocker", blocker: child.ID, blocked: other.ID},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			events := eventCount(t, s, tt.blocked)
+
+			err := s.AddDependency(context.Background(), tt.blocker, tt.blocked)
+			require.ErrorIs(t, err, core.ErrConflict)
+			assert.Contains(t, err.Error(), "cycle")
+
+			assert.Equal(t, before, mustDeps(t, s), "no dependency is stored")
+			assert.Equal(t, events, eventCount(t, s, tt.blocked), "no event is recorded")
+		})
+	}
+
+	// The parent already waits on its descendants, so a descendant blocking it adds no cycle.
+	mustBlock(t, s, grandchild.ID, parent.ID)
+	assert.Contains(t, mustDeps(t, s), core.Dependency{Blocker: grandchild.ID, Blocked: parent.ID})
+}
+
 func testAddDependencyEvent(t *testing.T, s Store) {
 	t.Helper()
 

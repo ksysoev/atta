@@ -65,11 +65,19 @@ func (r *Repo) CreateTask(_ context.Context, nt *core.NewTask) (core.Task, error
 		}
 	}
 
+	// Everything that can fail happens before the first change, so an error stores nothing.
+	id := core.ID(fmt.Sprintf("T-%04d", r.nextID+1))
+
+	depPayload, err := dependencyEventPayload(id)
+	if err != nil {
+		return core.Task{}, err
+	}
+
 	r.nextID++
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
 	task := core.Task{
-		ID:          core.ID(fmt.Sprintf("T-%04d", r.nextID)),
+		ID:          id,
 		ParentID:    nt.ParentID,
 		Title:       nt.Title,
 		Body:        nt.Body,
@@ -100,9 +108,7 @@ func (r *Repo) CreateTask(_ context.Context, nt *core.NewTask) (core.Task, error
 	})
 
 	for _, blocked := range nt.Blocks {
-		if err := r.addDependency(task.ID, blocked, nt.Actor, now); err != nil {
-			return core.Task{}, err
-		}
+		r.addDependency(task.ID, blocked, nt.Actor, depPayload, now)
 	}
 
 	return copyTask(&task), nil
@@ -207,9 +213,14 @@ func (r *Repo) TaskEvents(_ context.Context, id core.ID) ([]core.Event, error) {
 
 // AddDependency records that blocker blocks blocked, with a dependency_added event on blocked.
 // It returns a core.ErrNotFound error if either task does not exist and a core.ErrConflict error
-// if blocked already blocks blocker, directly or transitively, or is blocker; in both cases
-// nothing is stored. An existing dependency is left as it is.
+// if blocker already waits on blocked, or is blocked (see core.NewDependencyCycleError); in both
+// cases nothing is stored. An existing dependency is left as it is.
 func (r *Repo) AddDependency(ctx context.Context, blocker, blocked core.ID) error {
+	payload, err := dependencyEventPayload(blocker)
+	if err != nil {
+		return err
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -219,11 +230,13 @@ func (r *Repo) AddDependency(ctx context.Context, blocker, blocked core.ID) erro
 		}
 	}
 
-	if r.reaches(blocked, blocker) {
+	if r.waitsOn(blocker, blocked) {
 		return core.NewDependencyCycleError(blocker, blocked)
 	}
 
-	return r.addDependency(blocker, blocked, core.AgentID(ctx), time.Now().UTC().Truncate(time.Millisecond))
+	r.addDependency(blocker, blocked, core.AgentID(ctx), payload, time.Now().UTC().Truncate(time.Millisecond))
+
+	return nil
 }
 
 // ListDependencies returns every dependency, ordered by the creation order of the blocked task,
@@ -303,11 +316,19 @@ func (r *Repo) ReadyTasks(_ context.Context, f core.ReadyFilter) ([]core.Task, e
 	return ready, nil
 }
 
-// reaches reports whether to can be reached from from by following dependencies from blocker to
-// blocked; a task reaches itself. The caller must hold r.mu.
-func (r *Repo) reaches(from, to core.ID) bool {
+// waitsOn reports whether task from waits on task to, directly or transitively, before it can
+// be ready: a task waits on each of its blockers and each of its children, and on itself. The
+// caller must hold r.mu.
+func (r *Repo) waitsOn(from, to core.ID) bool {
 	seen := map[core.ID]bool{from: true}
 	stack := []core.ID{from}
+
+	visit := func(id core.ID) {
+		if !seen[id] {
+			seen[id] = true
+			stack = append(stack, id)
+		}
+	}
 
 	for len(stack) > 0 {
 		id := stack[len(stack)-1]
@@ -318,9 +339,14 @@ func (r *Repo) reaches(from, to core.ID) bool {
 		}
 
 		for _, dep := range r.deps {
-			if dep.Blocker == id && !seen[dep.Blocked] {
-				seen[dep.Blocked] = true
-				stack = append(stack, dep.Blocked)
+			if dep.Blocked == id {
+				visit(dep.Blocker)
+			}
+		}
+
+		for _, childID := range r.order {
+			if r.tasks[childID].ParentID == id {
+				visit(childID)
 			}
 		}
 	}
@@ -328,17 +354,22 @@ func (r *Repo) reaches(from, to core.ID) bool {
 	return false
 }
 
-// addDependency stores the dependency, if it is new, with a dependency_added event on blocked.
-// Both tasks must exist and the caller must hold r.mu for writing.
-func (r *Repo) addDependency(blocker, blocked core.ID, actor string, now time.Time) error {
-	dep := core.Dependency{Blocker: blocker, Blocked: blocked}
-	if slices.Contains(r.deps, dep) {
-		return nil
-	}
-
+// dependencyEventPayload returns the JSON payload of a dependency_added event for blocker.
+func dependencyEventPayload(blocker core.ID) (string, error) {
 	payload, err := json.Marshal(dependencyPayload{Blocker: blocker})
 	if err != nil {
-		return fmt.Errorf("failed to encode event payload: %w", err)
+		return "", fmt.Errorf("failed to encode event payload: %w", err)
+	}
+
+	return string(payload), nil
+}
+
+// addDependency stores the dependency, if it is new, with a dependency_added event on blocked
+// carrying payload. Both tasks must exist and the caller must hold r.mu for writing.
+func (r *Repo) addDependency(blocker, blocked core.ID, actor, payload string, now time.Time) {
+	dep := core.Dependency{Blocker: blocker, Blocked: blocked}
+	if slices.Contains(r.deps, dep) {
+		return
 	}
 
 	r.deps = append(r.deps, dep)
@@ -347,11 +378,9 @@ func (r *Repo) addDependency(blocker, blocked core.ID, actor string, now time.Ti
 		TaskID:  blocked,
 		Kind:    core.EventDependencyAdded,
 		Actor:   actor,
-		Payload: string(payload),
+		Payload: payload,
 		At:      now,
 	})
-
-	return nil
 }
 
 // copyTask returns a copy of task that shares no memory with it.

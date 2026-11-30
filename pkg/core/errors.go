@@ -55,8 +55,9 @@ func NewConflictError(reason string) *ConflictError {
 }
 
 // NewDependencyCycleError returns a ConflictError reporting that blocker cannot block blocked
-// because blocked already blocks blocker, directly or transitively, or because they are the same
-// task.
+// because blocker already waits on blocked, so neither could ever become ready. A task waits on
+// each of its blockers and each of its children, transitively, and on itself; so a task cannot
+// block itself, its own descendants, or a task that its blockers or descendants wait on.
 func NewDependencyCycleError(blocker, blocked ID) *ConflictError {
 	return NewConflictError(fmt.Sprintf("%s cannot block %s: dependency cycle", blocker, blocked))
 }

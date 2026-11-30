@@ -32,8 +32,8 @@ type execer interface {
 
 // AddDependency records that blocker blocks blocked, with a dependency_added event on blocked,
 // in one transaction. It returns a core.ErrNotFound error if either task does not exist and a
-// core.ErrConflict error if blocked already blocks blocker, directly or transitively, or is
-// blocker; in both cases nothing is stored. An existing dependency is left as it is.
+// core.ErrConflict error if blocker already waits on blocked, or is blocked (see
+// core.NewDependencyCycleError); in both cases nothing is stored. An existing dependency is left as it is.
 func (r *Repo) AddDependency(ctx context.Context, blocker, blocked core.ID) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -48,15 +48,20 @@ func (r *Repo) AddDependency(ctx context.Context, blocker, blocked core.ID) erro
 		}
 	}
 
-	// Walk the dependencies from blocked; reaching blocker means the new one closes a cycle.
+	// Walk what blocker waits on (its blockers and children, transitively); reaching blocked means
+	// the new dependency would make the two wait on each other.
 	var cycle bool
 
-	err = tx.QueryRowContext(ctx, `WITH RECURSIVE reach (id) AS (
+	err = tx.QueryRowContext(ctx, `WITH RECURSIVE waits (id) AS (
 			SELECT ?
 			UNION
-			SELECT d.blocked_id FROM deps d JOIN reach ON d.blocker_id = reach.id
+			SELECT w.id FROM waits JOIN (
+				SELECT blocked_id AS src, blocker_id AS id FROM deps
+				UNION ALL
+				SELECT parent_id AS src, id FROM tasks WHERE parent_id IS NOT NULL
+			) w ON w.src = waits.id
 		)
-		SELECT EXISTS (SELECT 1 FROM reach WHERE id = ?)`, string(blocked), string(blocker)).Scan(&cycle)
+		SELECT EXISTS (SELECT 1 FROM waits WHERE id = ?)`, string(blocker), string(blocked)).Scan(&cycle)
 	if err != nil {
 		return fmt.Errorf("failed to check for a dependency cycle: %w", err)
 	}

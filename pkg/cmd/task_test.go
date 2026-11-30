@@ -448,6 +448,25 @@ func TestBlockCommand(t *testing.T) {
 			wantDeps: []core.Dependency{{Blocker: "T-0001", Blocked: "T-0002"}, {Blocker: "T-0002", Blocked: "T-0003"}},
 		},
 		{
+			name: "block prints and stores trimmed IDs",
+			steps: []step{
+				{args: []string{"block", " T-0001 ", "T-0002\t"}, wantStdout: "T-0001 blocks T-0002\n"},
+				{args: []string{"--json", "block", " T-0002", "T-0003 "}, wantStdout: `{"blocker":"T-0002","blocked":"T-0003"}` + "\n"},
+			},
+			wantDeps: []core.Dependency{{Blocker: "T-0001", Blocked: "T-0002"}, {Blocker: "T-0002", Blocked: "T-0003"}},
+		},
+		{
+			name: "a parent cannot block its child, but a child can block its parent",
+			steps: []step{
+				{args: []string{"add", "Sub", "--parent", "T-0001"}, wantStdout: "T-0004\n"},
+				{args: []string{"block", "T-0001", "T-0004"}, wantCode: ExitError, wantStderr: "T-0001 cannot block T-0004: dependency cycle"},
+				{args: []string{"block", "T-0002", "T-0004"}},
+				{args: []string{"block", "T-0001", "T-0002"}, wantCode: ExitError, wantStderr: "T-0001 cannot block T-0002: dependency cycle"},
+				{args: []string{"block", "T-0004", "T-0001"}, wantStdout: "T-0004 blocks T-0001\n"},
+			},
+			wantDeps: []core.Dependency{{Blocker: "T-0004", Blocked: "T-0001"}, {Blocker: "T-0002", Blocked: "T-0004"}},
+		},
+		{
 			name: "a cycle is rejected and nothing is written",
 			steps: []step{
 				{args: []string{"block", "T-0001", "T-0002"}},
@@ -591,6 +610,11 @@ func TestTreeCommand(t *testing.T) {
 		{
 			name: "subtree",
 			args: []string{"T-0003"},
+			want: "T-0003 [blocked] B\n  T-0004 [open] Leaf\n",
+		},
+		{
+			name: "subtree with a padded ID",
+			args: []string{" T-0003 "},
 			want: "T-0003 [blocked] B\n  T-0004 [open] Leaf\n",
 		},
 	}

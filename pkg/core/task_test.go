@@ -203,14 +203,16 @@ func TestServiceAddDependency(t *testing.T) {
 		name    string
 		blocker ID
 		blocked ID
+		want    Dependency
 	}{
 		{
-			name:    "trimmed IDs are passed to the store",
+			name:    "trimmed IDs are passed to the store and returned",
 			blocker: " T-0001 ",
 			blocked: "T-0002\n",
 			setup: func(store *MocktaskStore) {
 				store.EXPECT().AddDependency(mock.Anything, ID("T-0001"), ID("T-0002")).Return(nil)
 			},
+			want: Dependency{Blocker: "T-0001", Blocked: "T-0002"},
 		},
 		{
 			name:    "empty blocker is invalid",
@@ -261,15 +263,17 @@ func TestServiceAddDependency(t *testing.T) {
 				tt.setup(store)
 			}
 
-			err := New(store).AddDependency(context.Background(), tt.blocker, tt.blocked)
+			got, err := New(store).AddDependency(context.Background(), tt.blocker, tt.blocked)
 
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
+				assert.Equal(t, Dependency{}, got)
 
 				return
 			}
 
-			assert.NoError(t, err)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -380,6 +384,21 @@ func TestServiceTree(t *testing.T) {
 				listAll(store)
 			},
 			want: []TreeNode{epic},
+		},
+		{
+			name: "root is trimmed",
+			root: " T-0001\t",
+			setup: func(store *MocktaskStore) {
+				store.EXPECT().GetTask(mock.Anything, ID("T-0001")).Return(tasks[0], nil)
+				listAll(store)
+			},
+			want: []TreeNode{epic},
+		},
+		{
+			name:  "blank root is the whole forest",
+			root:  "  ",
+			setup: listAll,
+			want:  []TreeNode{epic, leaf("T-0004", "Done", StatusDone), leaf("T-0005", "Unblocked", StatusOpen)},
 		},
 		{
 			name: "subtree of a leaf",
