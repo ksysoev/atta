@@ -18,7 +18,8 @@ import (
 	"strconv"
 	"strings"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
+	sqlitedrv "modernc.org/sqlite" // also registers the "sqlite" database/sql driver
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/ksysoev/atta/pkg/core"
 )
@@ -74,7 +75,7 @@ func Init(ctx context.Context, cfg Config, queue string) (created bool, err erro
 		return false, fmt.Errorf("failed to create directory for %s: %w", path, err)
 	}
 
-	db, created, err := openDB(ctx, path)
+	db, created, err := openDB(ctx, path, true)
 	if err != nil {
 		return false, err
 	}
@@ -96,16 +97,13 @@ func Open(ctx context.Context, cfg Config, queue string) (*Repo, error) {
 
 	path := Path(cfg, queue)
 
-	if _, err := os.Stat(path); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, core.NewQueueNotFoundError(queue)
+	// mode=rw never creates the file, so a missing queue fails to open instead of being created.
+	db, _, err := openDB(ctx, path, false)
+	if err != nil {
+		if missingDB(err, path) {
+			return nil, core.NewQueueNotFoundError(queue, absPath(path))
 		}
 
-		return nil, fmt.Errorf("failed to check database %s: %w", path, err)
-	}
-
-	db, _, err := openDB(ctx, path)
-	if err != nil {
 		return nil, err
 	}
 
@@ -121,15 +119,21 @@ func (r *Repo) Close() error {
 	return nil
 }
 
-// openDB opens the database file at path, creating it if needed, and migrates it. It reports
-// whether the schema was created by this call.
-func openDB(ctx context.Context, path string) (db *sql.DB, created bool, err error) {
+// openDB opens the database file at path and migrates it. When create is true a missing file is
+// created; otherwise opening a missing file fails with SQLITE_CANTOPEN. It reports whether the
+// schema was created by this call.
+func openDB(ctx context.Context, path string, create bool) (db *sql.DB, created bool, err error) {
 	dsn, err := fileURI(path)
 	if err != nil {
 		return nil, false, err
 	}
 
-	db, err = sql.Open("sqlite", dsn+dsnOptions)
+	dsn += dsnOptions
+	if !create {
+		dsn += "&mode=rw"
+	}
+
+	db, err = sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to open database %s: %w", path, err)
 	}
@@ -142,6 +146,29 @@ func openDB(ctx context.Context, path string) (db *sql.DB, created bool, err err
 	}
 
 	return db, created, nil
+}
+
+// missingDB reports whether err is SQLite failing to open the database because the file at path
+// does not exist, as opposed to, e.g., a permission problem.
+func missingDB(err error, path string) bool {
+	sqliteErr, ok := errors.AsType[*sqlitedrv.Error](err)
+	if !ok || sqliteErr.Code()&0xff != sqlite3.SQLITE_CANTOPEN {
+		return false
+	}
+
+	_, statErr := os.Stat(path)
+
+	return errors.Is(statErr, fs.ErrNotExist)
+}
+
+// absPath returns path made absolute, or path itself if that fails.
+func absPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+
+	return abs
 }
 
 // fileURI returns path as an absolute SQLite "file:" URI. Characters that are special in a URI,

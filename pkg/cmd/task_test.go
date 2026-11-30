@@ -116,11 +116,11 @@ func TestQueueCommands(t *testing.T) {
 		{
 			name: "commands on a missing queue point to init",
 			steps: []step{
-				{args: []string{"add", "x"}, wantCode: ExitError, wantStderr: `queue "atta" not found; to create it, run: atta init`},
+				{args: []string{"add", "x"}, wantCode: ExitError, wantStderr: `atta.db; to create it, run: atta init`},
 				{
 					args:       []string{"--queue", "review", "show", "T-0001"},
 					wantCode:   ExitError,
-					wantStderr: `queue "review" not found; to create it, run: atta --queue review init`,
+					wantStderr: `review.db; to create it, run: atta --queue review init`,
 				},
 				{
 					args:       []string{"--config", configFile, "--queue", "review", "add", "x"},
@@ -160,6 +160,35 @@ func TestQueueCommands(t *testing.T) {
 				assert.NoFileExists(t, path)
 				assert.NoDirExists(t, path)
 			}
+		})
+	}
+}
+
+func TestMissingQueueErrorNamesAbsolutePath(t *testing.T) {
+	tests := []struct {
+		name  string
+		queue string
+		hint  string
+	}{
+		{name: "default queue", queue: "atta", hint: "atta init"},
+		{name: "named queue", queue: "review", hint: "atta --queue review init"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			cwd, err := os.Getwd()
+			require.NoError(t, err)
+
+			code, _, stderr := runInCwd(t, "--queue", tt.queue, "show", "T-0001")
+
+			want := `queue "` + tt.queue + `" not found at ` + filepath.Join(cwd, ".atta", tt.queue+".db") +
+				"; to create it, run: " + tt.hint
+
+			assert.Equal(t, ExitError, code)
+			assert.Contains(t, stderr, want)
+			assert.NoDirExists(t, ".atta", "a failed open creates nothing")
 		})
 	}
 }

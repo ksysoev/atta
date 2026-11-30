@@ -92,6 +92,65 @@ func TestInit(t *testing.T) {
 	assert.Equal(t, task, got, "second init keeps data")
 }
 
+func TestOpenMissingQueue(t *testing.T) {
+	ctx := context.Background()
+
+	tests := []struct {
+		setup func(t *testing.T, cfg Config)
+		name  string
+	}{
+		{name: "dir does not exist"},
+		{
+			name: "dir exists without the file",
+			setup: func(t *testing.T, cfg Config) {
+				t.Helper()
+				require.NoError(t, os.MkdirAll(cfg.Dir, 0o750))
+			},
+		},
+		{
+			name: "another queue exists",
+			setup: func(t *testing.T, cfg Config) {
+				t.Helper()
+
+				_, err := Init(ctx, cfg, "other")
+				require.NoError(t, err)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{Dir: filepath.Join(t.TempDir(), DefaultDir)}
+			if tt.setup != nil {
+				tt.setup(t, cfg)
+			}
+
+			_, err := Open(ctx, cfg, "review")
+			require.ErrorIs(t, err, core.ErrQueueNotFound)
+
+			abs, absErr := filepath.Abs(Path(cfg, "review"))
+			require.NoError(t, absErr)
+			assert.Contains(t, err.Error(), abs)
+
+			assert.NoFileExists(t, Path(cfg, "review"), "Open never creates the database")
+		})
+	}
+}
+
+func TestOpenDoesNotCreateFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.db")
+
+	// openDB without create is what Open uses; calling it directly skips no check.
+	db, _, err := openDB(context.Background(), path, false)
+	if db != nil {
+		_ = db.Close()
+	}
+
+	require.Error(t, err)
+	assert.True(t, missingDB(err, path), "error is SQLITE_CANTOPEN: %v", err)
+	assert.NoFileExists(t, path)
+}
+
 func TestInitOpenErrors(t *testing.T) {
 	ctx := context.Background()
 

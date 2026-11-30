@@ -14,7 +14,8 @@ import (
 	"github.com/ksysoev/atta/pkg/core"
 )
 
-// Repo stores tasks and events in memory. It is safe for concurrent use.
+// Repo stores tasks and events in memory. It is safe for concurrent use, and its zero value is
+// an empty, ready-to-use store.
 type Repo struct {
 	tasks  map[core.ID]core.Task
 	order  []core.ID
@@ -25,7 +26,7 @@ type Repo struct {
 
 // New returns an empty Repo.
 func New() *Repo {
-	return &Repo{tasks: make(map[core.ID]core.Task)}
+	return &Repo{}
 }
 
 // createdPayload is the JSON payload of a created event.
@@ -68,6 +69,10 @@ func (r *Repo) CreateTask(_ context.Context, nt *core.NewTask) (core.Task, error
 		CreatedBy:   nt.Actor,
 		CreatedAt:   now,
 		UpdatedAt:   now,
+	}
+
+	if r.tasks == nil {
+		r.tasks = make(map[core.ID]core.Task)
 	}
 
 	r.tasks[task.ID] = task

@@ -102,6 +102,8 @@ func loadConfig(flags *pflag.FlagSet) (*appConfig, error) {
 	}
 
 	cfg.file = v.ConfigFileUsed()
+	// Backend names are case-insensitive, and stray spaces from YAML or env values are dropped.
+	cfg.Store.Type = strings.ToLower(strings.TrimSpace(cfg.Store.Type))
 
 	if flag := flags.Lookup("config"); flag != nil && flag.Changed {
 		cfg.explicitFile = flag.Value.String()

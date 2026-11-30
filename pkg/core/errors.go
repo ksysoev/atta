@@ -88,16 +88,23 @@ func (e *ValidationError) Is(target error) bool {
 // QueueNotFoundError reports that the named queue has not been created.
 type QueueNotFoundError struct {
 	Queue string
+	// Location is where the backend looked for the queue, e.g. a file path; it may be empty.
+	Location string
 }
 
-// NewQueueNotFoundError returns a QueueNotFoundError for the named queue.
-func NewQueueNotFoundError(queue string) *QueueNotFoundError {
-	return &QueueNotFoundError{Queue: queue}
+// NewQueueNotFoundError returns a QueueNotFoundError for the named queue, which was looked for
+// at location; location may be empty when the backend has nothing useful to report.
+func NewQueueNotFoundError(queue, location string) *QueueNotFoundError {
+	return &QueueNotFoundError{Queue: queue, Location: location}
 }
 
-// Error returns a message such as `queue "review" not found`.
+// Error returns a message such as `queue "review" not found at /repo/.atta/review.db`.
 func (e *QueueNotFoundError) Error() string {
-	return fmt.Sprintf("queue %q not found", e.Queue)
+	if e.Location == "" {
+		return fmt.Sprintf("queue %q not found", e.Queue)
+	}
+
+	return fmt.Sprintf("queue %q not found at %s", e.Queue, e.Location)
 }
 
 // Is reports whether target is ErrQueueNotFound.

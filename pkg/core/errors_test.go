@@ -37,9 +37,15 @@ func TestTypedErrors(t *testing.T) {
 		},
 		{
 			name:     "queue not found",
-			err:      NewQueueNotFoundError("review"),
+			err:      NewQueueNotFoundError("review", ""),
 			sentinel: ErrQueueNotFound,
 			wantMsg:  `queue "review" not found`,
+		},
+		{
+			name:     "queue not found at a location",
+			err:      NewQueueNotFoundError("review", "/repo/.atta/review.db"),
+			sentinel: ErrQueueNotFound,
+			wantMsg:  `queue "review" not found at /repo/.atta/review.db`,
 		},
 	}
 

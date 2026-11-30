@@ -139,6 +139,20 @@ func TestLoadConfigQueueAndStore(t *testing.T) {
 			wantDir:   "env-dir",
 		},
 		{
+			name:      "store type is lower-cased",
+			env:       map[string]string{"ATTA_STORE_TYPE": "SQLite"},
+			wantQueue: "atta",
+			wantType:  "sqlite",
+			wantDir:   ".atta",
+		},
+		{
+			name:      "store type is trimmed",
+			file:      "store:\n  type: \" Memory \"\n",
+			wantQueue: "atta",
+			wantType:  "memory",
+			wantDir:   ".atta",
+		},
+		{
 			name:      "ATTA_QUEUE_NAME also sets the queue",
 			env:       map[string]string{"ATTA_QUEUE_NAME": "long-form"},
 			wantQueue: "long-form",
