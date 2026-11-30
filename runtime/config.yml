@@ -1,0 +1,9 @@
+# Example atta configuration. atta reads .atta/config.yml by default (override with --config).
+# Every key can also be set with an ATTA_-prefixed environment variable, e.g. ATTA_LOG_LEVEL.
+# Precedence: flags, then environment variables, then this file, then defaults.
+
+# Log level: debug, info, warn or error (--log-level, ATTA_LOG_LEVEL).
+log_level: info
+
+# Log in text format; false switches to JSON (--log-text, ATTA_LOG_TEXT). Logs go to stderr.
+log_text: true
