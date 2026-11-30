@@ -11,4 +11,6 @@ packages:
   # Add interfaces to mock as the package declares them, e.g.:
   #   interfaces:
   #     taskStore:
-  github.com/ksysoev/atta/pkg/core: {}
+  github.com/ksysoev/atta/pkg/core:
+    interfaces:
+      taskStore:

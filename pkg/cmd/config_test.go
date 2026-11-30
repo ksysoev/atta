@@ -97,6 +97,104 @@ func TestLoadConfigPrecedence(t *testing.T) {
 	}
 }
 
+func TestLoadConfigQueueAndStore(t *testing.T) {
+	const fileConfig = "queue_name: from-file\nagent: file-agent\nstore:\n  type: memory\n  sqlite:\n    dir: file-dir\n"
+
+	tests := []struct {
+		env       map[string]string
+		name      string
+		file      string
+		wantQueue string
+		wantAgent string
+		wantType  string
+		wantDir   string
+		flagArgs  []string
+	}{
+		{
+			name:      "defaults",
+			wantQueue: "atta",
+			wantType:  "sqlite",
+			wantDir:   ".atta",
+		},
+		{
+			name:      "file sets every key",
+			file:      fileConfig,
+			wantQueue: "from-file",
+			wantAgent: "file-agent",
+			wantType:  "memory",
+			wantDir:   "file-dir",
+		},
+		{
+			name: "env overrides file",
+			file: fileConfig,
+			env: map[string]string{
+				"ATTA_QUEUE":            "from-env",
+				"ATTA_AGENT":            "env-agent",
+				"ATTA_STORE_TYPE":       "sqlite",
+				"ATTA_STORE_SQLITE_DIR": "env-dir",
+			},
+			wantQueue: "from-env",
+			wantAgent: "env-agent",
+			wantType:  "sqlite",
+			wantDir:   "env-dir",
+		},
+		{
+			name:      "store type is lower-cased",
+			env:       map[string]string{"ATTA_STORE_TYPE": "SQLite"},
+			wantQueue: "atta",
+			wantType:  "sqlite",
+			wantDir:   ".atta",
+		},
+		{
+			name:      "store type is trimmed",
+			file:      "store:\n  type: \" Memory \"\n",
+			wantQueue: "atta",
+			wantType:  "memory",
+			wantDir:   ".atta",
+		},
+		{
+			name:      "ATTA_QUEUE_NAME also sets the queue",
+			env:       map[string]string{"ATTA_QUEUE_NAME": "long-form"},
+			wantQueue: "long-form",
+			wantType:  "sqlite",
+			wantDir:   ".atta",
+		},
+		{
+			name:      "flags override env",
+			env:       map[string]string{"ATTA_QUEUE": "from-env", "ATTA_AGENT": "env-agent"},
+			flagArgs:  []string{"--queue", "from-flag", "--agent", "flag-agent"},
+			wantQueue: "from-flag",
+			wantAgent: "flag-agent",
+			wantType:  "sqlite",
+			wantDir:   ".atta",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+
+			args := tt.flagArgs
+
+			if tt.file != "" {
+				args = append(args, "--config", writeConfig(t, "config.yml", tt.file))
+			} else {
+				t.Chdir(t.TempDir())
+			}
+
+			cfg, err := loadConfig(parseRootFlags(t, args...))
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.wantQueue, cfg.QueueName)
+			assert.Equal(t, tt.wantAgent, cfg.Agent)
+			assert.Equal(t, tt.wantType, cfg.Store.Type)
+			assert.Equal(t, tt.wantDir, cfg.Store.SQLite.Dir)
+		})
+	}
+}
+
 func TestLoadConfigFile(t *testing.T) {
 	tests := []struct {
 		setup     func(t *testing.T) []string

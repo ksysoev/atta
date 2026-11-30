@@ -7,3 +7,17 @@ log_level: info
 
 # Log in text format; false switches to JSON (--log-text, ATTA_LOG_TEXT). Logs go to stderr.
 log_text: true
+
+# Agent identity recorded on every change (--agent, ATTA_AGENT). Empty means hostname:pid.
+agent: ""
+
+# Queue to work on, matching [a-z0-9_-]+ (--queue, ATTA_QUEUE).
+queue_name: atta
+
+store:
+  # Storage backend (ATTA_STORE_TYPE): sqlite, or memory, which keeps tasks only for the
+  # lifetime of one process, so every atta invocation starts empty; memory is meant for tests.
+  type: sqlite
+  sqlite:
+    # Directory holding one <queue>.db file per queue (ATTA_STORE_SQLITE_DIR).
+    dir: .atta

@@ -12,6 +12,22 @@ atta is a CLI and MCP server that lets many coding agents (Claude Code, Codex, G
 
 > Status: design phase. See [docs/architecture.md](docs/architecture.md).
 
+## Getting started
+
+```sh
+go build ./cmd/atta
+
+./atta init                          # creates the default queue: .atta/atta.db
+./atta add "Epic"                    # prints the new task ID: T-0001
+./atta add "Sub" --parent T-0001     # T-0002, a child of T-0001
+./atta show T-0001                   # the task, its status and its children
+./atta show T-0001 --json            # the same as JSON
+```
+
+`add` also takes `--body`, `--goal`, `--constraints`, `--decisions`, `--priority` (default 2, lower is more urgent) and a repeatable `--label`. Each queue is its own SQLite file `<store.sqlite.dir>/<queue>.db`; pick one with `--queue` or `ATTA_QUEUE` (default `atta`; names match `[a-z0-9_-]+`), e.g. `atta --queue review init`. Changes are recorded under the agent identity from `--agent` or `ATTA_AGENT` (default `hostname:pid`).
+
+The default backend is SQLite (`store.type: sqlite`). `store.type: memory` (`ATTA_STORE_TYPE=memory`) keeps tasks only for the lifetime of one process, so every CLI invocation starts with an empty queue; it is meant for tests, not for real work.
+
 ## Development
 
 ```sh
