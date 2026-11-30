@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -287,6 +288,37 @@ func TestMigrateUpgradesV1(t *testing.T) {
 	deps, err := upgraded.ListDependencies(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []core.Dependency{{Blocker: other.ID, Blocked: task.ID}}, deps)
+}
+
+func TestCycleQueryUsesIndexes(t *testing.T) {
+	repo, _ := openTemp(t)
+	ctx := context.Background()
+
+	rows, err := repo.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+cycleQuery, "T-0001", "T-0002")
+	require.NoError(t, err)
+
+	defer func() { assert.NoError(t, rows.Close()) }()
+
+	var plan []string
+
+	for rows.Next() {
+		var (
+			id, parent, unused int
+			detail             string
+		)
+
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		plan = append(plan, detail)
+	}
+
+	require.NoError(t, rows.Err())
+	t.Logf("plan:\n%s", strings.Join(plan, "\n"))
+
+	joined := strings.Join(plan, "\n")
+	assert.Contains(t, joined, "INDEX deps_blocked (blocked_id=?)", "blockers are found through deps_blocked")
+	assert.Contains(t, joined, "INDEX tasks_parent (parent_id=?)", "children are found through tasks_parent")
+	assert.NotContains(t, joined, "SCAN d", "deps is never scanned")
+	assert.NotContains(t, joined, "SCAN t", "tasks is never scanned")
 }
 
 func TestMigrateRejectsNewerSchema(t *testing.T) {

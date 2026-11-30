@@ -113,6 +113,10 @@ func (s *Service) ReadyTasks(ctx context.Context, f ReadyFilter) ([]Task, error)
 // done is shown as StatusBlocked. root is trimmed; when empty, Tree returns every root task with
 // its descendants; otherwise it returns the one subtree under root, or an ErrNotFound error if
 // root does not exist. Tasks are in creation order. The result is never nil.
+//
+// Tasks and dependencies are read separately, so the tree is not a snapshot: a change made
+// between the reads may be partly shown, and dependencies on tasks missing from the task read
+// are ignored.
 func (s *Service) Tree(ctx context.Context, root ID) ([]TreeNode, error) {
 	root = ID(strings.TrimSpace(string(root)))
 	if root != "" {
@@ -142,7 +146,16 @@ func (s *Service) Tree(ctx context.Context, root ID) ([]TreeNode, error) {
 	blockedBy := make(map[ID][]ID, len(deps))
 
 	for _, dep := range deps {
-		if status[dep.Blocker] != StatusDone {
+		blockerStatus, ok := status[dep.Blocker]
+		if !ok {
+			continue // created after ListTasks; see the doc comment
+		}
+
+		if _, ok := status[dep.Blocked]; !ok {
+			continue
+		}
+
+		if blockerStatus != StatusDone {
 			blockedBy[dep.Blocked] = append(blockedBy[dep.Blocked], dep.Blocker)
 		}
 	}

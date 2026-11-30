@@ -410,6 +410,17 @@ func TestServiceTree(t *testing.T) {
 			want: []TreeNode{leaf("T-0003", "Second", StatusBlocked, "T-0002")},
 		},
 		{
+			name: "dependencies on tasks created after the task list are ignored",
+			setup: func(store *MocktaskStore) {
+				store.EXPECT().ListTasks(mock.Anything, Filter{}).Return(tasks, nil)
+				store.EXPECT().ListDependencies(mock.Anything).Return(append([]Dependency{
+					{Blocker: "T-0006", Blocked: "T-0005"},
+					{Blocker: "T-0001", Blocked: "T-0007"},
+				}, deps...), nil)
+			},
+			want: []TreeNode{epic, leaf("T-0004", "Done", StatusDone), leaf("T-0005", "Unblocked", StatusOpen)},
+		},
+		{
 			name: "empty queue is an empty forest",
 			setup: func(store *MocktaskStore) {
 				store.EXPECT().ListTasks(mock.Anything, Filter{}).Return([]Task{}, nil)

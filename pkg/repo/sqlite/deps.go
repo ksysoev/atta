@@ -20,6 +20,18 @@ const readyQuery = `SELECT ` + taskColumns + ` FROM tasks t
 	%s
 	ORDER BY t.priority, t.created_at, t.rowid`
 
+// cycleQuery reports whether the first task waits on the second, transitively: a task waits on
+// itself, on its blockers (via the deps_blocked index) and on its children (via tasks_parent).
+// UNION drops tasks already visited, and the walk stops at the first match.
+const cycleQuery = `WITH RECURSIVE waits (id) AS (
+		SELECT ?
+		UNION
+		SELECT d.blocker_id FROM waits JOIN deps d ON d.blocked_id = waits.id
+		UNION
+		SELECT t.id FROM waits JOIN tasks t ON t.parent_id = waits.id
+	)
+	SELECT EXISTS (SELECT 1 FROM waits WHERE id = ? LIMIT 1)`
+
 // dependencyPayload is the JSON payload of a dependency_added event.
 type dependencyPayload struct {
 	Blocker core.ID `json:"blocker"`
@@ -52,16 +64,7 @@ func (r *Repo) AddDependency(ctx context.Context, blocker, blocked core.ID) erro
 	// the new dependency would make the two wait on each other.
 	var cycle bool
 
-	err = tx.QueryRowContext(ctx, `WITH RECURSIVE waits (id) AS (
-			SELECT ?
-			UNION
-			SELECT w.id FROM waits JOIN (
-				SELECT blocked_id AS src, blocker_id AS id FROM deps
-				UNION ALL
-				SELECT parent_id AS src, id FROM tasks WHERE parent_id IS NOT NULL
-			) w ON w.src = waits.id
-		)
-		SELECT EXISTS (SELECT 1 FROM waits WHERE id = ?)`, string(blocker), string(blocked)).Scan(&cycle)
+	err = tx.QueryRowContext(ctx, cycleQuery, string(blocker), string(blocked)).Scan(&cycle)
 	if err != nil {
 		return fmt.Errorf("failed to check for a dependency cycle: %w", err)
 	}

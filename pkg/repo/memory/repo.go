@@ -320,6 +320,19 @@ func (r *Repo) ReadyTasks(_ context.Context, f core.ReadyFilter) ([]core.Task, e
 // be ready: a task waits on each of its blockers and each of its children, and on itself. The
 // caller must hold r.mu.
 func (r *Repo) waitsOn(from, to core.ID) bool {
+	// Index the wait edges once, so the walk is linear in tasks and dependencies.
+	waits := make(map[core.ID][]core.ID, len(r.order))
+
+	for _, dep := range r.deps {
+		waits[dep.Blocked] = append(waits[dep.Blocked], dep.Blocker)
+	}
+
+	for _, id := range r.order {
+		if parent := r.tasks[id].ParentID; parent != "" {
+			waits[parent] = append(waits[parent], id)
+		}
+	}
+
 	seen := map[core.ID]bool{from: true}
 	stack := []core.ID{from}
 
@@ -338,16 +351,8 @@ func (r *Repo) waitsOn(from, to core.ID) bool {
 			return true
 		}
 
-		for _, dep := range r.deps {
-			if dep.Blocked == id {
-				visit(dep.Blocker)
-			}
-		}
-
-		for _, childID := range r.order {
-			if r.tasks[childID].ParentID == id {
-				visit(childID)
-			}
+		for _, next := range waits[id] {
+			visit(next)
 		}
 	}
 
