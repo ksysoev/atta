@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -277,6 +278,35 @@ func TestSpecialCharactersInDir(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOpenDoesNotWaitForWriteLock(t *testing.T) {
+	writer, cfg := openTemp(t)
+
+	task, err := writer.CreateTask(context.Background(), &core.NewTask{Title: "x"})
+	require.NoError(t, err)
+
+	// Another process holds the write lock (BeginTx is BEGIN IMMEDIATE) for the whole test.
+	tx, err := writer.db.BeginTx(context.Background(), nil)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = tx.Rollback() })
+
+	// busy_timeout is 5s, so an Open that needed the write lock would fail or take far longer.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	start := time.Now()
+
+	repo, err := Open(ctx, cfg, core.DefaultQueue)
+	require.NoError(t, err)
+
+	t.Cleanup(func() { assert.NoError(t, repo.Close()) })
+
+	got, err := repo.GetTask(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Equal(t, task, got)
+	assert.Less(t, time.Since(start), time.Second)
 }
 
 func TestConcurrentInit(t *testing.T) {

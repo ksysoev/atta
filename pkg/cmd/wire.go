@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/ksysoev/atta/pkg/core"
@@ -20,7 +19,8 @@ const safeShellChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123
 
 // openService builds the core service on the backend selected by cfg.Store.Type, for the queue
 // cfg.QueueName. The returned func releases the backend and must be called when done.
-// It returns a usage error for an invalid queue name or store type, and an error with a hint to
+// It returns a usage error for an invalid queue name, a plain error for an unknown store type
+// (a configuration problem, not a command-line one), and an error with a hint to
 // run init when the queue does not exist.
 func openService(ctx context.Context, cfg *appConfig) (svc *core.Service, closeFn func() error, err error) {
 	if err := core.ValidateQueueName(cfg.QueueName); err != nil {
@@ -31,7 +31,7 @@ func openService(ctx context.Context, cfg *appConfig) (svc *core.Service, closeF
 	case storeSQLite:
 		repo, err := sqlite.Open(ctx, cfg.Store.SQLite, cfg.QueueName)
 		if errors.Is(err, core.ErrQueueNotFound) {
-			return nil, nil, fmt.Errorf("%w; run '%s' to create it", err, initHint(cfg))
+			return nil, nil, fmt.Errorf("%w; to create it, run: %s", err, initHint(cfg))
 		}
 
 		if err != nil {
@@ -42,7 +42,7 @@ func openService(ctx context.Context, cfg *appConfig) (svc *core.Service, closeF
 	case storeMemory:
 		return core.New(memory.New()), func() error { return nil }, nil
 	default:
-		return nil, nil, NewUsageError(fmt.Errorf("unknown store type %q (want %s or %s)", cfg.Store.Type, storeSQLite, storeMemory))
+		return nil, nil, fmt.Errorf("unknown store type %q (want %s or %s)", cfg.Store.Type, storeSQLite, storeMemory)
 	}
 }
 
@@ -65,7 +65,7 @@ func initQueue(ctx context.Context, cfg *appConfig) (created bool, location stri
 		// A memory queue lives only as long as the process, so it is always new.
 		return true, memoryLocation, nil
 	default:
-		return false, "", NewUsageError(fmt.Errorf("unknown store type %q (want %s or %s)", cfg.Store.Type, storeSQLite, storeMemory))
+		return false, "", fmt.Errorf("unknown store type %q (want %s or %s)", cfg.Store.Type, storeSQLite, storeMemory)
 	}
 }
 
@@ -85,11 +85,12 @@ func initHint(cfg *appConfig) string {
 	return hint + " init"
 }
 
-// shellQuote returns s unchanged when it is safe to paste into a shell, otherwise in double quotes.
+// shellQuote returns s unchanged when it is safe to paste into a POSIX shell, otherwise in single
+// quotes; an embedded single quote ends the quoting, is escaped with a backslash and reopens it.
 func shellQuote(s string) string {
 	if s != "" && strings.Trim(s, safeShellChars) == "" {
 		return s
 	}
 
-	return strconv.Quote(s)
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

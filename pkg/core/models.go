@@ -7,7 +7,8 @@ import (
 )
 
 const (
-	// DefaultPriority is the priority given to a task when none is set. Lower values are more urgent.
+	// DefaultPriority is the priority AddTask gives a task whose NewTask.Priority is nil.
+	// Lower values are more urgent.
 	DefaultPriority = 2
 	// DefaultQueue is the queue used when none is configured.
 	DefaultQueue = "atta"
@@ -66,16 +67,24 @@ type Task struct {
 
 // NewTask is the input for creating a task. An empty ParentID creates a root task.
 type NewTask struct {
+	Priority    *int
 	ParentID    ID
 	Title       string
 	Body        string
 	Goal        string
 	Constraints string
 	Decisions   string
-	// Actor is the agent identity recorded as the task's creator and on its created event.
-	Actor    string
-	Labels   []string
-	Priority int
+	Actor       string
+	Labels      []string
+}
+
+// PriorityOrDefault returns the priority t asks for, or DefaultPriority when it is nil.
+func (t *NewTask) PriorityOrDefault() int {
+	if t.Priority == nil {
+		return DefaultPriority
+	}
+
+	return *t.Priority
 }
 
 // Event records a change to a task. Seq increases monotonically within a queue.

@@ -7,8 +7,8 @@ import (
 )
 
 // AddTask validates and normalises t, then creates it as an open task created by the agent
-// identity in ctx. The title is trimmed and must not be empty, the priority must not be
-// negative, and labels are trimmed with empty and duplicate labels dropped. It returns an
+// identity in ctx. The title is trimmed and must not be empty, a nil priority becomes
+// DefaultPriority and the priority must not be negative, and labels are trimmed with empty and duplicate labels dropped. It returns an
 // ErrInvalid error for invalid input and an ErrNotFound error if the parent does not exist.
 // in is not modified.
 func (s *Service) AddTask(ctx context.Context, in *NewTask) (Task, error) {
@@ -19,9 +19,12 @@ func (s *Service) AddTask(ctx context.Context, in *NewTask) (Task, error) {
 		return Task{}, NewValidationError("title", "must not be empty")
 	}
 
-	if t.Priority < 0 {
-		return Task{}, NewValidationError("priority", fmt.Sprintf("must not be negative, got %d", t.Priority))
+	priority := t.PriorityOrDefault()
+	if priority < 0 {
+		return Task{}, NewValidationError("priority", fmt.Sprintf("must not be negative, got %d", priority))
 	}
+
+	t.Priority = &priority
 
 	t.Labels = normaliseLabels(t.Labels)
 	t.Actor = AgentID(ctx)

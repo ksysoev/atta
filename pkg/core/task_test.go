@@ -23,20 +23,20 @@ func TestServiceAddTask(t *testing.T) {
 	}{
 		{
 			name: "root task is created with normalised input and agent as actor",
-			in:   NewTask{Title: "  Epic  ", Priority: 1, Labels: []string{" a ", "", "b", "a"}, Actor: "ignored"},
+			in:   NewTask{Title: "  Epic  ", Priority: new(1), Labels: []string{" a ", "", "b", "a"}, Actor: "ignored"},
 			setup: func(store *MocktaskStore) {
 				store.EXPECT().
-					CreateTask(mock.Anything, &NewTask{Title: "Epic", Priority: 1, Labels: []string{"a", "b"}, Actor: "host:42"}).
+					CreateTask(mock.Anything, &NewTask{Title: "Epic", Priority: new(1), Labels: []string{"a", "b"}, Actor: "host:42"}).
 					Return(Task{ID: "T-0001", Title: "Epic", Status: StatusOpen, CreatedBy: "host:42"}, nil)
 			},
 			want: Task{ID: "T-0001", Title: "Epic", Status: StatusOpen, CreatedBy: "host:42"},
 		},
 		{
-			name: "nil labels become an empty slice",
+			name: "nil labels and priority get defaults",
 			in:   NewTask{Title: "Epic"},
 			setup: func(store *MocktaskStore) {
 				store.EXPECT().
-					CreateTask(mock.Anything, &NewTask{Title: "Epic", Labels: []string{}, Actor: "host:42"}).
+					CreateTask(mock.Anything, &NewTask{Title: "Epic", Priority: new(DefaultPriority), Labels: []string{}, Actor: "host:42"}).
 					Return(Task{ID: "T-0001"}, nil)
 			},
 			want: Task{ID: "T-0001"},
@@ -47,7 +47,7 @@ func TestServiceAddTask(t *testing.T) {
 			setup: func(store *MocktaskStore) {
 				store.EXPECT().GetTask(mock.Anything, ID("T-0001")).Return(Task{ID: "T-0001"}, nil)
 				store.EXPECT().
-					CreateTask(mock.Anything, &NewTask{Title: "Sub", ParentID: "T-0001", Labels: []string{}, Actor: "host:42"}).
+					CreateTask(mock.Anything, &NewTask{Title: "Sub", ParentID: "T-0001", Priority: new(DefaultPriority), Labels: []string{}, Actor: "host:42"}).
 					Return(Task{ID: "T-0002", ParentID: "T-0001"}, nil)
 			},
 			want: Task{ID: "T-0002", ParentID: "T-0001"},
@@ -66,8 +66,18 @@ func TestServiceAddTask(t *testing.T) {
 			wantErr: ErrInvalid,
 		},
 		{
+			name: "explicit zero priority is kept",
+			in:   NewTask{Title: "Urgent", Priority: new(0)},
+			setup: func(store *MocktaskStore) {
+				store.EXPECT().
+					CreateTask(mock.Anything, &NewTask{Title: "Urgent", Priority: new(0), Labels: []string{}, Actor: "host:42"}).
+					Return(Task{ID: "T-0001", Priority: 0}, nil)
+			},
+			want: Task{ID: "T-0001"},
+		},
+		{
 			name:    "negative priority is invalid",
-			in:      NewTask{Title: "Epic", Priority: -1},
+			in:      NewTask{Title: "Epic", Priority: new(-1)},
 			wantErr: ErrInvalid,
 		},
 		{

@@ -193,9 +193,11 @@ func listMigrations() ([]migration, error) {
 }
 
 // migrate applies the migrations newer than the database's user_version in one transaction,
-// so concurrent processes opening a new database apply each migration exactly once. It reports
-// whether it created the schema (user_version was 0), and returns an error without changing
-// anything if the database was written by a newer atta with migrations this one lacks.
+// so concurrent processes opening a new database apply each migration exactly once. An
+// up-to-date database is only read, so opening it never waits for the write lock. It reports
+// whether it created the schema (user_version was 0 inside the transaction), and returns an
+// error without changing anything if the database was written by a newer atta with migrations
+// this one lacks.
 func migrate(ctx context.Context, db *sql.DB) (created bool, err error) {
 	list, err := listMigrations()
 	if err != nil {
@@ -207,6 +209,13 @@ func migrate(ctx context.Context, db *sql.DB) (created bool, err error) {
 		newest = list[len(list)-1].version
 	}
 
+	current, err := schemaVersion(ctx, db, newest)
+	if err != nil || current == newest {
+		return false, err
+	}
+
+	// BeginTx is BEGIN IMMEDIATE (see dsnOptions), so the version is read again under the write
+	// lock: another process may have migrated the database in the meantime.
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("failed to begin transaction: %w", err)
@@ -214,13 +223,9 @@ func migrate(ctx context.Context, db *sql.DB) (created bool, err error) {
 
 	defer func() { _ = tx.Rollback() }()
 
-	var current int
-	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
-		return false, fmt.Errorf("failed to read schema version: %w", err)
-	}
-
-	if current > newest {
-		return false, fmt.Errorf("database schema v%d is newer than this atta supports (v%d)", current, newest)
+	current, err = schemaVersion(ctx, tx, newest)
+	if err != nil {
+		return false, err
 	}
 
 	for _, m := range list {
@@ -248,4 +253,24 @@ func migrate(ctx context.Context, db *sql.DB) (created bool, err error) {
 	}
 
 	return current == 0, nil
+}
+
+// querier is satisfied by *sql.DB and *sql.Tx.
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// schemaVersion returns the database's user_version, or an error if it is newer than newest,
+// the newest migration this binary knows.
+func schemaVersion(ctx context.Context, q querier, newest int) (int, error) {
+	var current int
+	if err := q.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+		return 0, fmt.Errorf("failed to read schema version: %w", err)
+	}
+
+	if current > newest {
+		return 0, fmt.Errorf("database schema v%d is newer than this atta supports (v%d)", current, newest)
+	}
+
+	return current, nil
 }

@@ -84,7 +84,7 @@ func (r *Repo) CreateTask(ctx context.Context, nt *core.NewTask) (core.Task, err
 		(id, parent_id, title, body, goal, constraints, decisions, status, priority, labels, created_by, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		string(id), parent, nt.Title, nt.Body, nt.Goal, nt.Constraints, nt.Decisions,
-		string(core.StatusOpen), nt.Priority, string(labels), nt.Actor, now, now)
+		string(core.StatusOpen), nt.PriorityOrDefault(), string(labels), nt.Actor, now, now)
 	if err != nil {
 		return core.Task{}, fmt.Errorf("failed to insert task: %w", err)
 	}

@@ -63,7 +63,7 @@ func (r *Repo) CreateTask(_ context.Context, nt *core.NewTask) (core.Task, error
 		Constraints: nt.Constraints,
 		Decisions:   nt.Decisions,
 		Status:      core.StatusOpen,
-		Priority:    nt.Priority,
+		Priority:    nt.PriorityOrDefault(),
 		Labels:      cloneLabels(nt.Labels),
 		CreatedBy:   nt.Actor,
 		CreatedAt:   now,

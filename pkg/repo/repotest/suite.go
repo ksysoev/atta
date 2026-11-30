@@ -103,7 +103,7 @@ func testCreate(t *testing.T, s Store) {
 		Goal:        "goal",
 		Constraints: "constraints",
 		Decisions:   "decisions",
-		Priority:    1,
+		Priority:    new(1),
 		Labels:      []string{"a", "b"},
 		Actor:       "host:1",
 	})

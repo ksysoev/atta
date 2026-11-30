@@ -25,9 +25,24 @@ func TestInitHint(t *testing.T) {
 			want: "atta --config /etc/atta.yml --queue review init",
 		},
 		{
-			name: "config path with spaces is quoted",
+			name: "config path with a space is single-quoted",
 			cfg:  appConfig{QueueName: "atta", explicitFile: "my dir/atta.yml"},
-			want: `atta --config "my dir/atta.yml" init`,
+			want: `atta --config 'my dir/atta.yml' init`,
+		},
+		{
+			name: "dollar sign is not expanded",
+			cfg:  appConfig{QueueName: "atta", explicitFile: "$HOME/atta.yml"},
+			want: `atta --config '$HOME/atta.yml' init`,
+		},
+		{
+			name: "single quote is escaped",
+			cfg:  appConfig{QueueName: "atta", explicitFile: "it's.yml"},
+			want: `atta --config 'it'\''s.yml' init`,
+		},
+		{
+			name: "double quote and backslash are literal",
+			cfg:  appConfig{QueueName: "atta", explicitFile: `a"b\\c.yml`},
+			want: `atta --config 'a"b\\c.yml' init`,
 		},
 		{
 			name: "default config file read implicitly is not repeated",

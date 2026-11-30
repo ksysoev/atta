@@ -103,8 +103,9 @@ func withService(cmd *cobra.Command, sess *session, fn func(svc *core.Service) e
 // newAddCmd returns the add command, which creates a task and prints its ID.
 func newAddCmd(sess *session) *cobra.Command {
 	var (
-		parent string
-		in     core.NewTask
+		parent   string
+		in       core.NewTask
+		priority int
 	)
 
 	cmd := &cobra.Command{
@@ -114,6 +115,11 @@ func newAddCmd(sess *session) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in.Title = args[0]
 			in.ParentID = core.ID(parent)
+
+			in.Priority = nil
+			if cmd.Flags().Changed("priority") {
+				in.Priority = &priority
+			}
 
 			return withService(cmd, sess, func(svc *core.Service) error {
 				task, err := svc.AddTask(cmd.Context(), &in)
@@ -132,7 +138,7 @@ func newAddCmd(sess *session) *cobra.Command {
 	flags.StringVar(&in.Goal, "goal", "", "goal passed down to subtasks as context")
 	flags.StringVar(&in.Constraints, "constraints", "", "constraints passed down to subtasks as context")
 	flags.StringVar(&in.Decisions, "decisions", "", "decisions passed down to subtasks as context")
-	flags.IntVar(&in.Priority, "priority", core.DefaultPriority, "priority, lower is more urgent (>= 0)")
+	flags.IntVar(&priority, "priority", core.DefaultPriority, "priority, lower is more urgent (>= 0)")
 	flags.StringArrayVar(&in.Labels, "label", nil, "label to attach; repeat for several")
 
 	return cmd

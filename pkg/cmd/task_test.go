@@ -116,25 +116,25 @@ func TestQueueCommands(t *testing.T) {
 		{
 			name: "commands on a missing queue point to init",
 			steps: []step{
-				{args: []string{"add", "x"}, wantCode: ExitError, wantStderr: `queue "atta" not found; run 'atta init' to create it`},
+				{args: []string{"add", "x"}, wantCode: ExitError, wantStderr: `queue "atta" not found; to create it, run: atta init`},
 				{
 					args:       []string{"--queue", "review", "show", "T-0001"},
 					wantCode:   ExitError,
-					wantStderr: `queue "review" not found; run 'atta --queue review init' to create it`,
+					wantStderr: `queue "review" not found; to create it, run: atta --queue review init`,
 				},
 				{
 					args:       []string{"--config", configFile, "--queue", "review", "add", "x"},
 					wantCode:   ExitError,
-					wantStderr: "run 'atta --config " + configFile + " --queue review init' to create it",
+					wantStderr: "to create it, run: atta --config " + configFile + " --queue review init",
 				},
 			},
 			noFiles: []string{".atta"},
 		},
 		{
-			name: "unknown store type is a usage error",
+			name: "unknown store type is an error",
 			steps: []step{
-				{args: []string{"init"}, env: map[string]string{"ATTA_STORE_TYPE": "redis"}, wantCode: ExitUsage, wantStderr: `unknown store type "redis"`},
-				{args: []string{"add", "x"}, env: map[string]string{"ATTA_STORE_TYPE": "redis"}, wantCode: ExitUsage},
+				{args: []string{"init"}, env: map[string]string{"ATTA_STORE_TYPE": "redis"}, wantCode: ExitError, wantStderr: `unknown store type "redis"`},
+				{args: []string{"add", "x"}, env: map[string]string{"ATTA_STORE_TYPE": "redis"}, wantCode: ExitError},
 			},
 		},
 		{
@@ -189,6 +189,16 @@ func TestTaskCommands(t *testing.T) {
 				{args: []string{"show", "T-0001"}, wantStdout: "Children:    T-0002\n"},
 				{args: []string{"show", "T-0001"}, wantStdout: "\nGoal:\nShip it\n\nBody:\nDetails\n"},
 				{args: []string{"show", "T-0002"}, wantStdout: "Parent:      T-0001\n"},
+			},
+		},
+		{
+			name: "priority defaults to 2 and accepts 0",
+			steps: []step{
+				initStep,
+				{args: []string{"add", "Default"}},
+				{args: []string{"add", "Urgent", "--priority", "0"}},
+				{args: []string{"show", "T-0001"}, wantStdout: "Priority:    2\n"},
+				{args: []string{"show", "T-0002"}, wantStdout: "Priority:    0\n"},
 			},
 		},
 		{
