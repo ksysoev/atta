@@ -54,6 +54,13 @@ func NewConflictError(reason string) *ConflictError {
 	return &ConflictError{Reason: reason}
 }
 
+// NewDependencyCycleError returns a ConflictError reporting that blocker cannot block blocked
+// because blocked already blocks blocker, directly or transitively, or because they are the same
+// task.
+func NewDependencyCycleError(blocker, blocked ID) *ConflictError {
+	return NewConflictError(fmt.Sprintf("%s cannot block %s: dependency cycle", blocker, blocked))
+}
+
 // Error returns a message such as "conflict: task T-0001 already exists".
 func (e *ConflictError) Error() string {
 	return "conflict: " + e.Reason

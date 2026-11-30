@@ -23,6 +23,54 @@ func (_m *MocktaskStore) EXPECT() *MocktaskStore_Expecter {
 	return &MocktaskStore_Expecter{mock: &_m.Mock}
 }
 
+// AddDependency provides a mock function with given fields: ctx, blocker, blocked
+func (_m *MocktaskStore) AddDependency(ctx context.Context, blocker ID, blocked ID) error {
+	ret := _m.Called(ctx, blocker, blocked)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AddDependency")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, ID, ID) error); ok {
+		r0 = rf(ctx, blocker, blocked)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// MocktaskStore_AddDependency_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddDependency'
+type MocktaskStore_AddDependency_Call struct {
+	*mock.Call
+}
+
+// AddDependency is a helper method to define mock.On call
+//   - ctx context.Context
+//   - blocker ID
+//   - blocked ID
+func (_e *MocktaskStore_Expecter) AddDependency(ctx interface{}, blocker interface{}, blocked interface{}) *MocktaskStore_AddDependency_Call {
+	return &MocktaskStore_AddDependency_Call{Call: _e.mock.On("AddDependency", ctx, blocker, blocked)}
+}
+
+func (_c *MocktaskStore_AddDependency_Call) Run(run func(ctx context.Context, blocker ID, blocked ID)) *MocktaskStore_AddDependency_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(ID), args[2].(ID))
+	})
+	return _c
+}
+
+func (_c *MocktaskStore_AddDependency_Call) Return(_a0 error) *MocktaskStore_AddDependency_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *MocktaskStore_AddDependency_Call) RunAndReturn(run func(context.Context, ID, ID) error) *MocktaskStore_AddDependency_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Ancestors provides a mock function with given fields: ctx, id
 func (_m *MocktaskStore) Ancestors(ctx context.Context, id ID) ([]Task, error) {
 	ret := _m.Called(ctx, id)
@@ -255,6 +303,64 @@ func (_c *MocktaskStore_GetTask_Call) RunAndReturn(run func(context.Context, ID)
 	return _c
 }
 
+// ListDependencies provides a mock function with given fields: ctx
+func (_m *MocktaskStore) ListDependencies(ctx context.Context) ([]Dependency, error) {
+	ret := _m.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListDependencies")
+	}
+
+	var r0 []Dependency
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context) ([]Dependency, error)); ok {
+		return rf(ctx)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context) []Dependency); ok {
+		r0 = rf(ctx)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]Dependency)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = rf(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MocktaskStore_ListDependencies_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListDependencies'
+type MocktaskStore_ListDependencies_Call struct {
+	*mock.Call
+}
+
+// ListDependencies is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MocktaskStore_Expecter) ListDependencies(ctx interface{}) *MocktaskStore_ListDependencies_Call {
+	return &MocktaskStore_ListDependencies_Call{Call: _e.mock.On("ListDependencies", ctx)}
+}
+
+func (_c *MocktaskStore_ListDependencies_Call) Run(run func(ctx context.Context)) *MocktaskStore_ListDependencies_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context))
+	})
+	return _c
+}
+
+func (_c *MocktaskStore_ListDependencies_Call) Return(_a0 []Dependency, _a1 error) *MocktaskStore_ListDependencies_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MocktaskStore_ListDependencies_Call) RunAndReturn(run func(context.Context) ([]Dependency, error)) *MocktaskStore_ListDependencies_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListTasks provides a mock function with given fields: ctx, f
 func (_m *MocktaskStore) ListTasks(ctx context.Context, f Filter) ([]Task, error) {
 	ret := _m.Called(ctx, f)
@@ -310,6 +416,65 @@ func (_c *MocktaskStore_ListTasks_Call) Return(_a0 []Task, _a1 error) *MocktaskS
 }
 
 func (_c *MocktaskStore_ListTasks_Call) RunAndReturn(run func(context.Context, Filter) ([]Task, error)) *MocktaskStore_ListTasks_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ReadyTasks provides a mock function with given fields: ctx, f
+func (_m *MocktaskStore) ReadyTasks(ctx context.Context, f ReadyFilter) ([]Task, error) {
+	ret := _m.Called(ctx, f)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReadyTasks")
+	}
+
+	var r0 []Task
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, ReadyFilter) ([]Task, error)); ok {
+		return rf(ctx, f)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, ReadyFilter) []Task); ok {
+		r0 = rf(ctx, f)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]Task)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, ReadyFilter) error); ok {
+		r1 = rf(ctx, f)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MocktaskStore_ReadyTasks_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReadyTasks'
+type MocktaskStore_ReadyTasks_Call struct {
+	*mock.Call
+}
+
+// ReadyTasks is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f ReadyFilter
+func (_e *MocktaskStore_Expecter) ReadyTasks(ctx interface{}, f interface{}) *MocktaskStore_ReadyTasks_Call {
+	return &MocktaskStore_ReadyTasks_Call{Call: _e.mock.On("ReadyTasks", ctx, f)}
+}
+
+func (_c *MocktaskStore_ReadyTasks_Call) Run(run func(ctx context.Context, f ReadyFilter)) *MocktaskStore_ReadyTasks_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(ReadyFilter))
+	})
+	return _c
+}
+
+func (_c *MocktaskStore_ReadyTasks_Call) Return(_a0 []Task, _a1 error) *MocktaskStore_ReadyTasks_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MocktaskStore_ReadyTasks_Call) RunAndReturn(run func(context.Context, ReadyFilter) ([]Task, error)) *MocktaskStore_ReadyTasks_Call {
 	_c.Call.Return(run)
 	return _c
 }
