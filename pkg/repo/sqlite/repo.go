@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -59,8 +60,9 @@ func Path(cfg Config, queue string) string {
 }
 
 // Init creates the database of the named queue, with its directory, if it does not exist, and
-// brings its schema up to date. It reports whether the file was created; an existing database
-// keeps its data. It returns an ErrInvalid error for an invalid queue name.
+// brings its schema up to date. It reports whether this call created the schema, decided inside
+// the migration transaction, so of several concurrent calls exactly one reports created; an
+// existing database keeps its data. It returns an ErrInvalid error for an invalid queue name.
 func Init(ctx context.Context, cfg Config, queue string) (created bool, err error) {
 	if err := core.ValidateQueueName(queue); err != nil {
 		return false, err
@@ -68,16 +70,11 @@ func Init(ctx context.Context, cfg Config, queue string) (created bool, err erro
 
 	path := Path(cfg, queue)
 
-	_, statErr := os.Stat(path)
-	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
-		return false, fmt.Errorf("failed to check database %s: %w", path, statErr)
-	}
-
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return false, fmt.Errorf("failed to create directory for %s: %w", path, err)
 	}
 
-	db, err := openDB(ctx, path)
+	db, created, err := openDB(ctx, path)
 	if err != nil {
 		return false, err
 	}
@@ -86,7 +83,7 @@ func Init(ctx context.Context, cfg Config, queue string) (created bool, err erro
 		return false, fmt.Errorf("failed to close database %s: %w", path, err)
 	}
 
-	return statErr != nil, nil
+	return created, nil
 }
 
 // Open opens the existing database of the named queue and brings its schema up to date.
@@ -107,7 +104,7 @@ func Open(ctx context.Context, cfg Config, queue string) (*Repo, error) {
 		return nil, fmt.Errorf("failed to check database %s: %w", path, err)
 	}
 
-	db, err := openDB(ctx, path)
+	db, _, err := openDB(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -124,20 +121,44 @@ func (r *Repo) Close() error {
 	return nil
 }
 
-// openDB opens the database file at path, creating it if needed, and migrates it.
-func openDB(ctx context.Context, path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "file:"+path+dsnOptions)
+// openDB opens the database file at path, creating it if needed, and migrates it. It reports
+// whether the schema was created by this call.
+func openDB(ctx context.Context, path string) (db *sql.DB, created bool, err error) {
+	dsn, err := fileURI(path)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open database %s: %w", path, err)
+		return nil, false, err
 	}
 
-	if err := migrate(ctx, db); err != nil {
+	db, err = sql.Open("sqlite", dsn+dsnOptions)
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to open database %s: %w", path, err)
+	}
+
+	created, err = migrate(ctx, db)
+	if err != nil {
 		_ = db.Close()
 
-		return nil, fmt.Errorf("failed to migrate database %s: %w", path, err)
+		return nil, false, fmt.Errorf("failed to migrate database %s: %w", path, err)
 	}
 
-	return db, nil
+	return db, created, nil
+}
+
+// fileURI returns path as an absolute SQLite "file:" URI. Characters that are special in a URI,
+// such as '#', '?' and '%', are percent-encoded, and SQLite decodes them back, so the database
+// is always opened at path.
+func fileURI(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve database path %s: %w", path, err)
+	}
+
+	abs = filepath.ToSlash(abs)
+	if !strings.HasPrefix(abs, "/") {
+		abs = "/" + abs // a Windows drive path, e.g. C:/x, becomes file:///C:/x
+	}
+
+	return (&url.URL{Scheme: "file", Path: abs}).String(), nil
 }
 
 // migration is one embedded schema change; version is the number its file name starts with.
@@ -172,23 +193,34 @@ func listMigrations() ([]migration, error) {
 }
 
 // migrate applies the migrations newer than the database's user_version in one transaction,
-// so concurrent processes opening a new database apply each migration exactly once.
-func migrate(ctx context.Context, db *sql.DB) error {
+// so concurrent processes opening a new database apply each migration exactly once. It reports
+// whether it created the schema (user_version was 0), and returns an error without changing
+// anything if the database was written by a newer atta with migrations this one lacks.
+func migrate(ctx context.Context, db *sql.DB) (created bool, err error) {
 	list, err := listMigrations()
 	if err != nil {
-		return err
+		return false, err
+	}
+
+	newest := 0
+	if len(list) > 0 {
+		newest = list[len(list)-1].version
 	}
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
+		return false, fmt.Errorf("failed to begin transaction: %w", err)
 	}
 
 	defer func() { _ = tx.Rollback() }()
 
 	var current int
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
-		return fmt.Errorf("failed to read schema version: %w", err)
+		return false, fmt.Errorf("failed to read schema version: %w", err)
+	}
+
+	if current > newest {
+		return false, fmt.Errorf("database schema v%d is newer than this atta supports (v%d)", current, newest)
 	}
 
 	for _, m := range list {
@@ -198,22 +230,22 @@ func migrate(ctx context.Context, db *sql.DB) error {
 
 		script, err := migrations.ReadFile("migrations/" + m.name)
 		if err != nil {
-			return fmt.Errorf("failed to read migration %s: %w", m.name, err)
+			return false, fmt.Errorf("failed to read migration %s: %w", m.name, err)
 		}
 
 		if _, err := tx.ExecContext(ctx, string(script)); err != nil {
-			return fmt.Errorf("failed to apply migration %s: %w", m.name, err)
+			return false, fmt.Errorf("failed to apply migration %s: %w", m.name, err)
 		}
 
 		// PRAGMA does not accept bound parameters; version is an integer parsed above.
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", m.version)); err != nil {
-			return fmt.Errorf("failed to set schema version %d: %w", m.version, err)
+			return false, fmt.Errorf("failed to set schema version %d: %w", m.version, err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("failed to commit migrations: %w", err)
+		return false, fmt.Errorf("failed to commit migrations: %w", err)
 	}
 
-	return nil
+	return current == 0, nil
 }

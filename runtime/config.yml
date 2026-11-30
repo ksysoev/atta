@@ -15,7 +15,8 @@ agent: ""
 queue_name: atta
 
 store:
-  # Storage backend: sqlite, or memory for throwaway runs (ATTA_STORE_TYPE).
+  # Storage backend (ATTA_STORE_TYPE): sqlite, or memory, which keeps tasks only for the
+  # lifetime of one process, so every atta invocation starts empty; memory is meant for tests.
   type: sqlite
   sqlite:
     # Directory holding one <queue>.db file per queue (ATTA_STORE_SQLITE_DIR).

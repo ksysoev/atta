@@ -47,6 +47,8 @@ func runSteps(t *testing.T, steps []step) {
 }
 
 func TestQueueCommands(t *testing.T) {
+	configFile := writeConfig(t, "config.yml", "log_level: info\n")
+
 	tests := []struct {
 		name      string
 		steps     []step
@@ -119,6 +121,11 @@ func TestQueueCommands(t *testing.T) {
 					args:       []string{"--queue", "review", "show", "T-0001"},
 					wantCode:   ExitError,
 					wantStderr: `queue "review" not found; run 'atta --queue review init' to create it`,
+				},
+				{
+					args:       []string{"--config", configFile, "--queue", "review", "add", "x"},
+					wantCode:   ExitError,
+					wantStderr: "run 'atta --config " + configFile + " --queue review init' to create it",
 				},
 			},
 			noFiles: []string{".atta"},

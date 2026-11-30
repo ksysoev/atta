@@ -28,8 +28,10 @@ const (
 // or the flag's default value.
 type appConfig struct {
 	// file is the config file that was read, or empty when only defaults and overrides apply.
-	file     string
-	LogLevel string `mapstructure:"log_level"`
+	file string
+	// explicitFile is the --config value when the flag was given, so hints can repeat it.
+	explicitFile string
+	LogLevel     string `mapstructure:"log_level"`
 	// Agent is this process's agent identity; empty means hostname:pid.
 	Agent string `mapstructure:"agent"`
 	// QueueName selects the queue every command works on.
@@ -100,6 +102,10 @@ func loadConfig(flags *pflag.FlagSet) (*appConfig, error) {
 	}
 
 	cfg.file = v.ConfigFileUsed()
+
+	if flag := flags.Lookup("config"); flag != nil && flag.Changed {
+		cfg.explicitFile = flag.Value.String()
+	}
 
 	return &cfg, nil
 }

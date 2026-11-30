@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/ksysoev/atta/pkg/core"
 	"github.com/ksysoev/atta/pkg/repo/memory"
@@ -12,6 +14,9 @@ import (
 
 // memoryLocation is reported as the location of a queue kept in memory.
 const memoryLocation = "memory"
+
+// safeShellChars are the characters shellQuote leaves unquoted.
+const safeShellChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:"
 
 // openService builds the core service on the backend selected by cfg.Store.Type, for the queue
 // cfg.QueueName. The returned func releases the backend and must be called when done.
@@ -26,7 +31,7 @@ func openService(ctx context.Context, cfg *appConfig) (svc *core.Service, closeF
 	case storeSQLite:
 		repo, err := sqlite.Open(ctx, cfg.Store.SQLite, cfg.QueueName)
 		if errors.Is(err, core.ErrQueueNotFound) {
-			return nil, nil, fmt.Errorf("%w; run '%s' to create it", err, initHint(cfg.QueueName))
+			return nil, nil, fmt.Errorf("%w; run '%s' to create it", err, initHint(cfg))
 		}
 
 		if err != nil {
@@ -64,11 +69,27 @@ func initQueue(ctx context.Context, cfg *appConfig) (created bool, location stri
 	}
 }
 
-// initHint returns the command that creates the named queue.
-func initHint(queue string) string {
-	if queue == core.DefaultQueue {
-		return "atta init"
+// initHint returns the command that creates the queue selected by cfg. It repeats --config when
+// the flag was given and --queue when the queue is not the default one.
+func initHint(cfg *appConfig) string {
+	hint := "atta"
+
+	if cfg.explicitFile != "" {
+		hint += " --config " + shellQuote(cfg.explicitFile)
 	}
 
-	return "atta --queue " + queue + " init"
+	if cfg.QueueName != core.DefaultQueue {
+		hint += " --queue " + cfg.QueueName
+	}
+
+	return hint + " init"
+}
+
+// shellQuote returns s unchanged when it is safe to paste into a shell, otherwise in double quotes.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, safeShellChars) == "" {
+		return s
+	}
+
+	return strconv.Quote(s)
 }

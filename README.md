@@ -26,6 +26,8 @@ go build ./cmd/atta
 
 `add` also takes `--body`, `--goal`, `--constraints`, `--decisions`, `--priority` (default 2, lower is more urgent) and a repeatable `--label`. Each queue is its own SQLite file `<store.sqlite.dir>/<queue>.db`; pick one with `--queue` or `ATTA_QUEUE` (default `atta`; names match `[a-z0-9_-]+`), e.g. `atta --queue review init`. Changes are recorded under the agent identity from `--agent` or `ATTA_AGENT` (default `hostname:pid`).
 
+The default backend is SQLite (`store.type: sqlite`). `store.type: memory` (`ATTA_STORE_TYPE=memory`) keeps tasks only for the lifetime of one process, so every CLI invocation starts with an empty queue; it is meant for tests, not for real work.
+
 ## Development
 
 ```sh

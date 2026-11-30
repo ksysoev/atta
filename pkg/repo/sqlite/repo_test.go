@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -165,8 +166,11 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	repo, _ := openTemp(t)
 	ctx := context.Background()
 
-	require.NoError(t, migrate(ctx, repo.db))
-	require.NoError(t, migrate(ctx, repo.db))
+	for range 2 {
+		created, err := migrate(ctx, repo.db)
+		require.NoError(t, err)
+		assert.False(t, created, "a migrated database is not created again")
+	}
 
 	var version int
 	require.NoError(t, repo.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version))
@@ -175,6 +179,141 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, list)
 	assert.Equal(t, list[len(list)-1].version, version)
+}
+
+func TestMigrateRejectsNewerSchema(t *testing.T) {
+	repo, cfg := openTemp(t)
+	ctx := context.Background()
+
+	list, err := listMigrations()
+	require.NoError(t, err)
+
+	newer := list[len(list)-1].version + 1
+	_, err = repo.db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", newer))
+	require.NoError(t, err)
+
+	want := fmt.Sprintf("database schema v%d is newer than this atta supports (v%d)", newer, newer-1)
+
+	tests := []struct {
+		call func() error
+		name string
+	}{
+		{
+			name: "migrate",
+			call: func() error {
+				_, err := migrate(ctx, repo.db)
+				return err
+			},
+		},
+		{
+			name: "open",
+			call: func() error {
+				_, err := Open(ctx, cfg, core.DefaultQueue)
+				return err
+			},
+		},
+		{
+			name: "init",
+			call: func() error {
+				_, err := Init(ctx, cfg, core.DefaultQueue)
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.call()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), want)
+		})
+	}
+
+	var version int
+	require.NoError(t, repo.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version))
+	assert.Equal(t, newer, version, "the newer schema version is left alone")
+}
+
+func TestSpecialCharactersInDir(t *testing.T) {
+	tests := []struct {
+		name string
+		dir  string
+	}{
+		{name: "hash", dir: "a#b"},
+		{name: "question mark", dir: "a?b"},
+		{name: "percent", dir: "a%41b"},
+		{name: "space", dir: "a b"},
+		{name: "all", dir: "x#y?z%25w"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := Config{Dir: filepath.Join(root, tt.dir)}
+			ctx := context.Background()
+
+			created, err := Init(ctx, cfg, "review")
+			require.NoError(t, err)
+			assert.True(t, created)
+			assert.FileExists(t, Path(cfg, "review"))
+
+			repo, err := Open(ctx, cfg, "review")
+			require.NoError(t, err)
+
+			_, err = repo.CreateTask(ctx, &core.NewTask{Title: "x"})
+			require.NoError(t, err)
+			require.NoError(t, repo.Close())
+
+			entries, err := os.ReadDir(root)
+			require.NoError(t, err)
+			require.Len(t, entries, 1, "nothing is written outside the configured dir")
+			assert.Equal(t, tt.dir, entries[0].Name())
+
+			files, err := os.ReadDir(cfg.Dir)
+			require.NoError(t, err)
+
+			for _, f := range files {
+				assert.Contains(t, f.Name(), "review.db", "unexpected file %s", f.Name())
+			}
+		})
+	}
+}
+
+func TestConcurrentInit(t *testing.T) {
+	cfg := Config{Dir: filepath.Join(t.TempDir(), DefaultDir)}
+	ctx := context.Background()
+
+	const workers = 8
+
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		created int
+		errs    []error
+	)
+
+	for range workers {
+		wg.Go(func() {
+			ok, err := Init(ctx, cfg, core.DefaultQueue)
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			errs = append(errs, err)
+
+			if ok {
+				created++
+			}
+		})
+	}
+
+	wg.Wait()
+
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, 1, created, "exactly one concurrent init reports created")
 }
 
 func TestConcurrentCreate(t *testing.T) {
