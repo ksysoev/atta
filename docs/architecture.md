@@ -105,7 +105,7 @@ pkg/core/wait.go            next --wait and watch (event hint + poll)
 pkg/mcp/server.go           MCP over stdio; declares its own Service interface (like pkg/api)
 pkg/mcp/tools.go            atta_next, atta_done, ... handlers, background lease renewal
 
-pkg/repo/sqlite/repo.go     New(db), Config{Path}, embedded migrations
+pkg/repo/sqlite/repo.go     New(db), Config{Dir}, Init/Open per queue, embedded migrations
 pkg/repo/sqlite/claim.go    BEGIN IMMEDIATE claim transaction
 pkg/repo/memory/repo.go     in-memory backend for tests
 pkg/repo/repotest/suite.go  conformance suite every backend's tests run
@@ -125,7 +125,7 @@ Following go-templ, interfaces live where they are consumed and stay unexported.
 
 // taskStore reads and writes tasks and their relations.
 type taskStore interface {
-    CreateTask(ctx context.Context, t NewTask) (Task, error)
+    CreateTask(ctx context.Context, t *NewTask) (Task, error)
     UpdateTask(ctx context.Context, id ID, p TaskPatch) (Task, error)
     CancelTask(ctx context.Context, id ID, reason string) error
     AddDependency(ctx context.Context, blocker, blocked ID) error
@@ -172,7 +172,7 @@ func New(cfg Config, tasks taskStore, claims claimStore, events eventSource) *Se
 
 ## SQLite backend
 
-One SQLite file in WAL mode (default `.atta/atta.db` in the project) handles many concurrent `atta` processes; every state change is one short `BEGIN IMMEDIATE` transaction. Driver: `modernc.org/sqlite` (pure Go, no cgo), so `atta` ships as a single static binary.
+Each queue is one SQLite file in WAL mode, `<store.sqlite.dir>/<queue>.db` (default `.atta/atta.db` in the project; `atta --queue review init` creates `.atta/review.db`), and it handles many concurrent `atta` processes; every state change is one short `BEGIN IMMEDIATE` transaction. Driver: `modernc.org/sqlite` (pure Go, no cgo), so `atta` ships as a single static binary.
 
 ```sql
 CREATE TABLE tasks (
@@ -184,6 +184,7 @@ CREATE TABLE tasks (
   status      TEXT NOT NULL DEFAULT 'open',
   priority    INTEGER NOT NULL DEFAULT 2,
   labels      TEXT NOT NULL DEFAULT '[]', -- JSON array
+  created_by  TEXT NOT NULL DEFAULT '',   -- agent identity
   created_at  INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
 CREATE INDEX tasks_ready ON tasks(status, priority, created_at);
@@ -325,15 +326,16 @@ Every command prints human text by default and stable JSON with `--json`; the MC
 
 Configuration follows the template's `pkg/cmd/config.go`: viper reads one YAML or JSON file into an `appConfig` struct that composes each package's own `Config`, and environment variables override any key (`.` becomes `_`). Switching from SQLite to Redis is one key: `store.type`.
 
-**Flags (from the template):** `--config`, `--log-level`, `--log-text`. Precedence: flags → env → config file → defaults. Two changes from the template: `--config` defaults to `.atta/config.yml` (the template's `runtime/config.yml` stays as the example), and env vars get an `ATTA_` prefix (`ATTA_STORE_TYPE`) because agents run in shells full of unrelated variables.
+**Flags (from the template):** `--config`, `--log-level`, `--log-text`; atta adds `--queue`, `--agent` and `--json`. Precedence: flags → env → config file → defaults. Two changes from the template: `--config` defaults to `.atta/config.yml` (the template's `runtime/config.yml` stays as the example), and env vars get an `ATTA_` prefix (`ATTA_STORE_TYPE`) because agents run in shells full of unrelated variables.
 
 ```yaml
 # .atta/config.yml  (example kept in runtime/config.yml)
 agent: ""                      # ATTA_AGENT; default hostname:pid
+queue_name: atta               # --queue, ATTA_QUEUE; [a-z0-9_-]+
 store:
   type: sqlite                 # ATTA_STORE_TYPE: sqlite | redis | memory
   sqlite:
-    path: .atta/atta.db        # ATTA_STORE_SQLITE_PATH
+    dir: .atta                 # ATTA_STORE_SQLITE_DIR; one <queue>.db file per queue
   redis:                       # M4; same shape as the template's RedisConfig
     addr: 127.0.0.1:6379
     password:
@@ -385,4 +387,4 @@ Ship a usable single-machine MVP first, then prove it with real agents before ad
 - [ ] Should a claimed parent (coordinator) be a first-class role, or are parents never claimed?
 - [ ] Is chars / 4 good enough for the context budget, or is a real tokenizer needed in v1?
 - [ ] Should declared resources be suggested automatically (e.g. from files a previous attempt touched)?
-- [ ] Is one shared database per repo enough, or do users need several named queues in one database?
+- [x] Is one shared database per repo enough, or do users need several named queues? Named queues, one SQLite file each, chosen with `--queue`.
