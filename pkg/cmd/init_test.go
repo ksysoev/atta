@@ -17,7 +17,13 @@ func TestInitCommand(t *testing.T) {
 	assert.Equal(t, "atta", cmd.Use)
 	assert.Equal(t, "1.2.3", cmd.Version)
 	assert.NotEmpty(t, cmd.Short)
-	assert.Empty(t, cmd.Commands())
+
+	names := make([]string, 0, len(cmd.Commands()))
+	for _, sub := range cmd.Commands() {
+		names = append(names, sub.Name())
+	}
+
+	assert.ElementsMatch(t, []string{"init", "add", "show"}, names)
 }
 
 func TestInitCommandFlagDefaults(t *testing.T) {
@@ -31,6 +37,8 @@ func TestInitCommandFlagDefaults(t *testing.T) {
 		{name: "log-text", want: "true"},
 		{name: "config", want: ".atta/config.yml"},
 		{name: "json", want: "false"},
+		{name: "queue", want: "atta"},
+		{name: "agent", want: ""},
 	}
 
 	for _, tt := range tests {
@@ -47,6 +55,14 @@ func TestInitCommandFlagDefaults(t *testing.T) {
 func runRoot(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	t.Chdir(t.TempDir())
+
+	return runInCwd(t, args...)
+}
+
+// runInCwd executes the root command with args in the current directory and returns the exit
+// code and what was written to stdout and stderr.
+func runInCwd(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
 	keepDefaultLogger(t)
 
 	var out, errOut bytes.Buffer

@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"github.com/ksysoev/atta/pkg/core"
 )
 
 // Process exit codes. Agent instructions can branch on them, so they are part of the CLI contract.
@@ -45,6 +47,11 @@ func ExitCode(err error) int {
 	}
 
 	if _, ok := errors.AsType[*UsageError](err); ok {
+		return ExitUsage
+	}
+
+	// Invalid input, e.g. an empty title or a bad queue name, is a usage error too.
+	if errors.Is(err, core.ErrInvalid) {
 		return ExitUsage
 	}
 
